@@ -1,4 +1,4 @@
-# NBN Atlas attribution for the historical checks
+# NBN Atlas attribution for the historical and coverage checks
 
 The [National Biodiversity Network Atlas](https://nbnatlas.org/) and the following partners and datasets supplied aggregate counts for the four validation searches. See [data licences](https://docs.nbnatlas.org/nbn-atlas-licenses/). Wildlife observations also supplied by [iNaturalist contributors](https://www.inaturalist.org/).
 
@@ -126,3 +126,27 @@ The [National Biodiversity Network Atlas](https://nbnatlas.org/) and the followi
 - Water Bug (Aquatic Heteroptera) data for Britain - records verified via iRecord
 - Waterway Survey
 - Weevil and Bark Beetle records via iRecord
+
+## Additional sources for bird coverage checks
+
+### Additional datasets
+
+- Freshwater fish records via iRecord - additional species
+- HBRG Badger Dataset
+- HBRG Falk and Jones Cairngorms records Dataset
+- HBRG Other Invertebrates Dataset
+- Hippoboscidae and Nycteribiidae Recording Scheme - records verified via iRecord
+- Oil Beetle Recording Scheme - records verified via iRecord
+- Pseudoscorpion Recording Scheme - records verified via iRecord
+
+### Additional data partners
+
+- Oil Beetle Recording Scheme
+- Pseudoscorpion Recording Scheme
+
+### Additional licences
+
+- CC-BY
+- CC-BY-NC
+- CC0
+- OGL

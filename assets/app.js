@@ -7,6 +7,7 @@ const day=t=>new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short'
 const monthName=()=>new Date(data.day+'T12:00').toLocaleDateString('en-GB',{month:'long'});
 const clock=t=>new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
 const symbols={
+ Owls:'<path d="M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z"/><path d="M17 3v5m-2.5-2.5h5"/>',
  shade:'<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
  hidden:'<path d="M3 3l18 18M9 5a12 12 0 0 1 13 7l-3 4M6 6a20 20 0 0 0-4 6q4 9 14 6m-7-9a4 4 0 0 0 6 6"/>',
  pin:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>',
@@ -44,7 +45,9 @@ const sleep=t=>new Promise(r=>setTimeout(r,t));
 let journal=read('journal',{}),area=read('area',null),data=null,rows=[],tab='near',group='All',rarity='All',sort='Likely',unseen=false,query='',searching=false,limit=45;
 let loading=false,locating=false,stale=false,problem='',issue='',gen=0,selected=null,selection=0,toastTimer,radius=area?.radius||3,kind='',lastGPS=0;
 let media={},batchQueue=new Set(),batchTimer,photoObserver;
-const photoUrl=(p,kind)=>p.id===119728298?'magpie.jpg':p.id===591732718&&kind!=='original'?'robin.jpg':M.size(p,kind);
+const photoUrl=(p,kind)=>p.bundled&&kind!=='original'?'owl-'+p.id+'.jpg':p.id===119728298?'magpie.jpg':p.id===591732718&&kind!=='original'?'robin.jpg':M.size(p,kind);
+const owlGuide=M.owlGuide();
+let wider=null,wideBusy=false,wideToken=0;
 let hideSpiders=read('spiderPhotos',null)!=='show',startPending=read('spiderPhotos',null)===null;
 let theme=read('appearance','system'),soundsOnly=false;
 const mediaQuery=matchMedia('(prefers-color-scheme: dark)');
@@ -117,7 +120,7 @@ async function request(url){
 function welcome(){
  nav.hidden=true;
  main.innerHTML='<div class="welcome"><div>'+brand+'</div><div class="intro"><h1>Wildlife on your doorstep.</h1><p>Discover what’s been spotted nearby and keep a private list of your own finds.</p>'+
- btn('gps',icon('gps')+'Use my location','primary')+btn('place','Enter a UK postcode or coordinates','secondary')+
+ btn('gps',icon('gps')+'Use my location','primary')+btn('place','Enter a UK postcode or coordinates','secondary')+'<div class="notice">Area searches use iNaturalist, NBN Atlas and GBIF.</div>'+ 
  btn('credits','Robin · Arjan Haverkamp  ↗','credit')+'</div></div>';
 }
 function frame(){
@@ -133,7 +136,7 @@ function frame(){
  (near?btn('place',icon('pin')+'<span class="cut" id="placeLabel">'+esc(area.label)+'</span><span class="thin">·</span>'+area.radius+' km'+icon('down'),'area'):
  '<p class="small about">Your field journal · Saved on this phone</p>')+
  (searching?'<div class="searchbar flex">'+icon('search')+'<input type="search" id="query" placeholder="Common or scientific name" value="'+esc(query)+'" aria-label="Search species">'+ib('search','close','Close search')+'</div>':'')+
- '<div class="chips" id="groups">'+['All',...M.groups].map(n=>btn('group',(symbols[n]?icon(n):'')+n,'pill'+(group===n?' active':''),n)).join('')+'</div>'+
+ '<div class="chips" id="groups">'+['All','Birds','Owls',...M.groups.slice(1)].map(n=>btn('group',(symbols[n]?icon(n):'')+n,'pill'+(group===n?' active':''),n)).join('')+'</div>'+
  '<div id="status" aria-live="polite"></div><div id="results"></div></div>';
  if(searching)$('#query').oninput=e=>{query=e.target.value;limit=45;list();};
  status();list();
@@ -145,20 +148,30 @@ function status(){
   (issue?btn('retry',esc(issue)+' · Retry','banner error'):'')+
   (area.accuracy>500?btn('place','Approximate fix · ±'+num(area.accuracy)+' m','banner'):'')+
   (stale&&data?btn('refresh','Saved list · '+day(data.time)+' '+clock(data.time)+' · Refresh','banner'):'')+
-  (!loading && data && rows.length && !rows.some(x=>x.im||x.nm||x.ir)?btn('place','Little seasonal evidence here. Showing past records.','banner'):'');
+  (!loading && data && rows.length && !rows.some(x=>x.im||x.nm||x.em||x.ir)?btn('place','Little seasonal evidence here. Showing past records.','banner'):'');
 }
-function find(key){return data?.map[key]||journal[key]?.row;}
+function find(key){
+ if(tab==='seen'&&journal[key])return journal[key].row;
+ return data?.map[key]||wider?.map[key]||owlGuide.find(v=>v.key===key)||journal[key]?.row;
+}
+function compareOwls(){
+ return tab==='near'&&area&&M.uk(area)&&(group==='Owls'||(['All','Birds'].includes(group)&&
+   (/\bowls?\b/i.test(query)||/^(hoot|hooting|strigiformes)$/i.test(query.trim())||
+    (query.trim().length>=3&&owlGuide.some(v=>[v.key,v.title].some(s=>s.toLowerCase().startsWith(query.trim().toLowerCase())))))));
+}
+function allowedRow(v){
+ return (group==='All'||group===v.group||(group==='Owls'&&M.isOwl(v)))&&
+   (M.matches(v,query)||(/^(hoot|hooting)$/i.test(query.trim())&&M.isOwl(v)))&&
+   (tab==='seen'||((rarity==='All'||rarity===v.rating)&&(!unseen||!journal[v.key])&&(!soundsOnly||canPlay(v))));
+}
 function results(){
- const q=query.trim().toLocaleLowerCase();
  let all=tab==='seen'?Object.values(journal).sort((a,b)=>b.time-a.time).map(o=>o.row):rows;
- const items=all.filter(v=>(group==='All'||v.group===group)&&
-  (!q||[v.title,v.sci,v.nbnName,v.family,v.type,v.rating].join(' ').toLocaleLowerCase().includes(q))&&
-  (tab==='seen'||((rarity==='All'||rarity===v.rating)&&(!unseen||!journal[v.key])&&(!soundsOnly||canPlay(v)))));
+ const items=all.filter(allowedRow);
  if(tab==='near'&&sort==='Name')items.sort((a,b)=>a.title.localeCompare(b.title));
  if(tab==='near'&&sort==='Recent')items.sort((a,b)=>b.ir-a.ir||b.score-a.score);
  return items;
 }
-const badge=v=>'<span class="flag '+v.rating+'">'+v.rating+'</span>';
+const badge=v=>'<span class="flag '+v.rating+'">'+(v.wider?'Within '+v.wider+' km':v.reference?'Guide only':v.rating)+'</span>';
 const canPlay=v=>!!(v&&library[v.key]&&(!v.id||v.id===library[v.key].taxon));
 function speaker(v,titled=false){
  const on=playing?.key===v.key;
@@ -169,25 +182,82 @@ function rowHtml(v){
  const thumb='<span class="thumb" data-key="'+esc(v.key)+'">'+(hiddenFor(v)?'<span aria-label="Photo hidden">'+icon('hidden')+'</span>':icon(symbols[v.group]?v.group:'leaf'))+
  (p?'<img loading="lazy" src="'+esc(photoUrl(p,'small'))+'" alt="">':'')+'</span>';
  const core='<span class="grow"><span class="name">'+esc(v.title)+'</span>'+
- (tab==='seen'?'<span class="sci">'+esc(day(journal[v.key].time))+' · '+esc(journal[v.key].area)+'</span>':v.sci!==v.title?'<em class="sci">'+esc(v.sci)+'</em>':'')+badge(v)+'</span>';
+ (tab==='seen'?'<span class="sci">'+(journal[v.key].heard?'Heard · ':'')+esc(day(journal[v.key].time))+' · '+esc(journal[v.key].area)+'</span>':v.sci!==v.title?'<em class="sci">'+esc(v.sci)+'</em>':'')+badge(v)+'</span>';
  return '<div class="row">'+btn('detail',thumb+core,'species',v.key)+speaker(v)+btn('seen','<span>'+(marked?icon('check'):'')+'</span>','iconBtn check'+(marked?' on':''),v.key,(marked?'Unmark ':'Mark as seen ')+v.title)+'</div>';
+}
+// A separate set keeps records outside the chosen radius out of all local counts and ratings.
+async function loadWider(){
+ if(!compareOwls()||wider||wideBusy||area.radius>=20)return;
+ const token=++wideToken,here=area,valid=()=>token===wideToken&&same(here,area);
+ const date=new Date(),a={...here,radius:here.radius<10?10:20};
+ wideBusy=true;
+ let old=await saved('owl-area');
+ if(!valid())return;
+ if(!same(here,old?.origin)||!same(a,old?.a))old=null;
+ if(old){wider=old;list();}
+ if(!old||old.day!==M.iso(date)||old.errors.length||Date.now()-old.time>3*3600000){
+  const d=M.dataset(a,date);d.origin=here;
+  const feeds=[
+   ['eBird',M.ebird(a,date,'owls'),r=>M.addEbird(d,'all',r)],
+   ['NBN Atlas',M.nbn(a,date,'Birds'),r=>M.addNbn(d,'Birds',r)],
+   ['iNaturalist',M.inat(a,date,'owls'),r=>M.addInat(d,'all',r)]
+  ];
+  await Promise.all(feeds.map(async ([name,url,parse])=>{
+   try{const result=await api(url,false,valid);if(valid()){parse(result);d.complete.push(name);}}catch{d.errors.push(name);}
+  }));
+  if(!valid())return;
+  for(const v of Object.values(d.map)){
+   if(!M.isOwl(v)){delete d.map[v.key];continue;}
+   v.wider=a.radius;v.rating='Wider';
+   if(M.owls[v.key])v.title=M.owls[v.key][0];
+  }
+  if(!old||!d.errors.length||Object.keys(d.map).length>Object.keys(old.map).length){
+   wider=d;if(d.complete.length)saved('owl-area',d);
+  }
+ }
+ wideBusy=false;
+ if(compareOwls())list();
+ if(tab==='near'&&kind!=='gallery'&&selected?.reference&&wider?.map[selected.key])openSpecies(selected.key);
+}
+function comparisons(){
+ if(!compareOwls()||rarity!=='All')return '';
+ loadWider();
+ const outside=Object.values(wider?.map||{}).filter(v=>!data?.map[v.key]&&allowedRow(v))
+  .sort((x,y)=>sort==='Name'?x.title.localeCompare(y.title):Math.max(y.ia,y.na,y.ea||0)-Math.max(x.ia,x.na,x.ea||0));
+ const guideRows=owlGuide.filter(v=>!data?.map[v.key]&&!wider?.map[v.key]&&allowedRow(v));
+ const section=(label,note,items)=>items.length?'<section class="comparison"><h3>'+label+'</h3><p class="small">'+note+'</p>'+items.map(rowHtml).join('')+'</section>':'';
+ return (wideBusy?'<p class="small rule">Checking the wider area…</p>':'')+
+  section('Wider area','Reports within '+wider?.a.radius+' km. No matching report found in your '+area.radius+' km search.',outside)+
+  (wider&&(wider.errors.length||wider.day!==M.iso(new Date()))?'<p class="small rule">Wider search '+(wider.complete.length?'incomplete or saved on '+day(wider.time):'unavailable')+'.</p>':'')+
+  section('UK owl guide','Compare calls and photos. These species have no matching report in the results above.',guideRows);
+}
+function nightCard(items){
+ if(tab!=='near'||loading||searching||sort!=='Likely'||rarity!=='All'||!['All','Birds'].includes(group))return '';
+ const v=M.nightOwl(area,items);
+ if(!v||items.indexOf(v)<4)return '';
+ const p=pictures(v)[0];
+ return '<div class="tonight flex">'+btn('detail',(p?'<img alt="" src="'+photoUrl(p,'small')+'">':'')+
+  '<span><span class="kicker">Listen tonight</span><strong>'+esc(v.title)+'</strong></span>','grow flex',v.key)+speaker(v)+
+  btn('group','Owls '+icon('next'),'allOwls flex','Owls','Compare owls')+'</div>';
 }
 function list(){
  const box=$('#results'); if(!box)return;
  photoObserver?.disconnect();
- const r=results(),near=tab==='near',title=near?(sort==='Recent'?'Recent reports':sort==='Name'?'All species':r.some(x=>x.im||x.nm||x.ir)?'Most likely':'Recorded here'):'Your finds';
+ const r=results(),near=tab==='near',owl=compareOwls(),extra=comparisons();
+ const title=near?(owl?'Within '+area.radius+' km':sort==='Recent'?'Recent reports':sort==='Name'?'All species':r.some(x=>x.im||x.nm||x.em||x.ir)?'Most likely':'Recorded here'):'Your finds';
  const titleLine='<div class="between section"><div><h2>'+title+'</h2><div class="small">'+num(r.length)+' species'+(near&&data?' · '+monthName():'')+(unseen&&near?' · Unseen':'')+(soundsOnly&&near?' · Audio':'')+'</div></div>'+
  (near?'<label class="select"><select id="rarity" aria-label="Local rarity">'+['All','Common','Uncommon','Rare','Limited'].map(x=>'<option value="'+x+'"'+(rarity===x?' selected':'')+'>'+(x==='All'?'All rarities':x)+'</option>').join('')+'</select>'+icon('down')+'</label>':'')+'</div>';
- box.innerHTML=titleLine;
+ box.innerHTML=nightCard(r)+titleLine;
  if(near)$('#rarity').onchange=e=>{rarity=e.target.value;limit=45;list();};
- if(!r.length){
+ if(!r.length&&!extra){
   if(near && loading&&!rows.length){box.insertAdjacentHTML('beforeend',blank('compass','Looking around','Matching animal records to the season and your search area.'));return;}
-  if(!near&&!Object.keys(journal).length)box.insertAdjacentHTML('beforeend',blank('book','A place for your finds','Tap the circle beside a species when you spot it. Your checkmarks and dates stay on this phone.',btn('tab','Explore nearby','primary','near')));
+  if(!near&&!Object.keys(journal).length)box.insertAdjacentHTML('beforeend',blank('book','A place for your finds','Tap a circle to mark a sighting, or choose Heard on a bird or recording page. Your finds stay on this phone.',btn('tab','Explore nearby','primary','near')));
   else if(near&&!rows.length)box.insertAdjacentHTML('beforeend',blank('pin',issue?'No data available':'No matching records','Try a larger radius or a different area.',btn('place','Change area','ghost')));
-  else box.insertAdjacentHTML('beforeend',blank('search','No matches','Try another group, name or rarity.',btn('reset','Clear filters','ghost')));
+  else box.insertAdjacentHTML('beforeend',blank('search','No matches','Try another group, name or rarity.',(near&&query&&area.radius<20?btn('widen','Search within '+(area.radius<10?10:20)+' km','primary'):'')+btn('reset','Clear filters','ghost')));
   return;
  }
- box.insertAdjacentHTML('beforeend','<div id="rows">'+r.slice(0,limit).map(rowHtml).join('')+'</div>'+
+ box.insertAdjacentHTML('beforeend',(owl?'<p class="small owlHint">'+(loading?'Checking local records. ':!r.length?'No matching local reports to show. ':'')+'Owls can be heard where sightings are scarce. Compare calls quietly, away from the birds.</p>':'')+
+  '<div id="rows">'+r.slice(0,limit).map(rowHtml).join('')+'</div>'+extra+
   (r.length>limit?btn('more','Show more · '+num(r.length-limit)+' remaining','ghost'):'')+
   (near?btn('about','How rarity works · Data and credits','link small about'):''));
  watchPhotos();
@@ -201,13 +271,14 @@ function refreshList(){
 function persist(d){if(d?.time&&d===data&&!loading)saved('last',d);}
 async function scan(a,force=false){
  const token=++gen,valid=()=>token===gen,now=new Date();
+ if(force||!same(a,area)||wider?.day!==M.iso(now)){wideToken++;wider=null;wideBusy=false;}
  area=a; localStorage.setItem('area',JSON.stringify(a));problem='';issue='';tab='near';
  let cached=same(a,data?.a)?data:await saved('last');
  if(!valid())return;
  if(!same(a,cached?.a))cached=null;
  data=cached;rows=cached?M.rank(cached):[];
  stale=!!cached&&(Date.now()-cached.time>3*3600000||cached.day!==M.iso(now));
- loading=force||!cached||stale||cached.errors.length>0;
+ loading=force||!cached||stale||cached.errors.length>0||(M.uk(a)&&!cached.complete.includes('eBird'));
  frame();
  if(!loading)return;
  const d=M.dataset(a,now);
@@ -249,15 +320,26 @@ async function scan(a,force=false){
   for(const g of M.groups){if(!valid())return;await part(g);}
   await run('monthUK',async()=>M.addNbn(d,'month',await monthly));
  }
- await Promise.all([natural(),atlas()]);
+ async function checklists(){
+  if(!M.uk(a))return;
+  await Promise.all(['all','month'].map(k=>
+   run(k==='all'?'eBird':'eBird season',async()=>{
+    const r=await api(M.ebird(a,now,k));
+    if(!valid())return;
+    M.addEbird(d,k,r);
+    if(k==='all')showEarly();
+   })
+  ));
+ }
+ await Promise.all([natural(),atlas(),checklists()]);
  if(!valid())return;
  loading=false;
  if(!d.complete.length || (!Object.keys(d.map).length&&d.errors.length&&cached)||
-    (cached&&!cached.errors.length&&d.errors.length&&cached.day===d.day&&Object.keys(cached.map).length>Object.keys(d.map).length)){
+    (cached&&!cached.errors.length&&d.errors.length&&cached.day===d.day&&Object.keys(cached.map).length>Object.keys(d.map).length&&!Object.keys(d.map).some(k=>!cached.map[k]))){
     issue='Records unavailable';data=cached;stale=!!cached;
  }else{
     data=d;stale=false;
-    if(d.errors.length||d.partial.length)issue='Partial list · '+[...d.errors,...d.partial].map(x=>M.groups.includes(x)||x==='monthUK'?'NBN '+(x==='monthUK'?'season':x):'iNaturalist '+x).join(', ');
+    if(d.errors.length||d.partial.length)issue='Partial list · '+[...d.errors,...d.partial].map(x=>x.startsWith('eBird')?x:M.groups.includes(x)||x==='monthUK'?'NBN '+(x==='monthUK'?'season':x):'iNaturalist '+x).join(', ');
  }
  rows=data?M.rank(data):[];
  if(data===d){
@@ -269,7 +351,7 @@ async function scan(a,force=false){
   if(revised)try{localStorage.setItem('journal',JSON.stringify(journal));}catch{}
  }
  refreshList();
- if(selected && selected.rating==='Loading'&&data?.map[selected.key])openSpecies(selected.key);
+ if(selected&&tab==='near'&&kind!=='gallery'&&find(selected.key))openSpecies(selected.key);
 }
 
 function watchPhotos(){
@@ -348,6 +430,8 @@ async function photoBatch(){
 document.addEventListener('error',e=>{
  if(e.target.tagName!=='IMG')return;
  const img=e.target;
+ const local=photos.find(p=>p.bundled&&img.src===M.size(p,'original'));
+ if(local){img.src=photoUrl(local,'large');return;}
  if(img.src.includes('/small.')||img.src.includes('/original.')||img.src.includes('/large.')){
   img.src=img.src.replace(/\/(small|large|original)\./,'/medium.');return;
  }
@@ -439,12 +523,23 @@ function gallery(index=0){
 const pair=(a,b)=>'<div class="pair"><span>'+esc(a)+'</span><span>'+esc(b)+'</span></div>';
 const stat=(n,label)=>'<div class="stat"><strong>'+num(n)+'</strong><small>'+esc(label)+'</small></div>';
 function evidence(v){
+ const stored=journal[v.key];
+ if(tab==='seen'&&stored)return '<h2>From your journal</h2><p>'+(stored.heard?'Heard':'Seen')+' in '+esc(stored.area)+' · '+day(stored.time)+'</p><p class="small">Your private entry is separate from published records.</p>';
+ if(v.reference||v.wider){
+  const wide=v.wider;
+  return '<h2>'+(wide?'Wider area':'UK owl guide')+'</h2><p class="small">'+(wide?
+   'Within '+wide+' km of '+esc(area.label)+' · '+(Number(wider.day.slice(0,4))-4)+'–'+wider.day.slice(0,4)+'. No matching report found in your '+area.radius+' km results.':
+   'For identification only. We haven’t found a matching local report in the available data.')+'</p>'+
+   (wide?'<div class="stats">'+(v.ea?stat(v.ea,'eBird'):'')+(v.na?stat(v.na,'NBN Atlas'):'')+(v.ia?stat(v.ia,'iNaturalist'):'')+'</div>':'')+
+   '<p class="small">Quiet or nocturnal species can go unreported. A wider report does not establish local presence. '+btn('about','About the data','link')+'</p>';
+ }
  const thisArea=data&&data.map[v.key]===v;
  if(!thisArea)return '<h2>From your journal</h2><p>Seen in '+esc(journal[v.key]?.area)+' · '+day(journal[v.key]?.time)+'</p><p class="small">The rating was saved when you checked off this species.</p>';
  const month=monthName(),year=Number(data.day.slice(0,4))-4;
  return '<h2>Local evidence</h2><p class="small">'+esc(area.label)+' · within '+area.radius+' km · Jan '+year+' to '+day(data.time)+'</p>'+
  (v.ia||v.im||v.ir||v.ic?'<div class="stats">'+stat(v.ia||'–','iNaturalist')+stat(v.im,month)+stat(v.ir,'Last 30 days')+'</div>':'')+
  (v.na?'<div class="stats">'+stat(v.na,'NBN Atlas')+stat(v.nm,month)+'<div class="stat">'+link('UK profile ↗','https://species.nbnatlas.org/species/'+v.guid,'link small')+'</div></div>':'')+
+ (v.ea||v.em?'<div class="stats">'+stat(v.ea||'–','eBird')+stat(v.em??(data.complete.includes('eBird season')?0:'–'),month)+'<div class="stat">'+link('Dataset ↗','https://www.gbif.org/dataset/'+M.eod,'link small')+'</div></div><p class="small">eBird reports use checklist locations. The bird may have been elsewhere along a walk.</p>':'')+
  (v.ic?'<p class="small">'+num(v.ic)+' iNaturalist records within the nearest kilometre.</p>':'')+
  '<p class="small">'+(data.errors.length||data.partial.length||loading?'Partial data. Missing counts may appear as zero. ':'')+
  'Months include all sampled years. Sources may overlap. '+btn('about','How ratings work','link')+'</p><div id="chart"></div>';
@@ -468,14 +563,21 @@ function renderChart(values){
  if(!max)return '';
  return '<h2>When it’s reported</h2><div class="bars">'+counts.map((n,i)=>'<div class="'+(i===new Date(data.day+'T12:00').getMonth()?'this':'')+'"><span>'+n+'</span><b style="height:'+Math.max(2,72*n/max)+'px"></b>'+'JFMAMJJASOND'[i]+'</div>').join('')+'</div><small>Local iNaturalist records by month across all sampled years. The darker bar marks '+monthName()+'.</small>';
 }
-function markButton(v){return btn('seen',icon('check')+(journal[v.key]?'Seen · Tap to undo':'Mark as seen'),'primary'+(journal[v.key]?' done':''),v.key);}
+function markButton(v){
+ const entry=journal[v.key];
+ if(entry)return btn('seen',icon('check')+(entry.heard?'Heard':'Seen')+' · Tap to undo','primary done',v.key);
+ return btn('seen',icon('check')+'Mark as seen','primary',v.key)+
+  (canPlay(v)||v.group==='Birds'?btn('heard',icon('sound')+'Heard','ghost',v.key,'Mark as heard'):'');
+}
 async function openSpecies(key){
  const v=find(key);if(!v)return;
  const token=++selection;selected=v;const current=()=>token===selection;
  document.body.style.overflow='hidden';detail.hidden=false;detail.scrollTop=0;$('#toast').hidden=true;
  photos=pictures(v);
  detail.innerHTML='<article><div id="hero">'+hero(v)+'</div><div class="body"><div class="between">'+badge(v)+'<div id="soundSlot">'+speaker(v,true)+'</div></div><h1>'+esc(v.title)+'</h1>'+
- (v.sci!==v.title?'<em class="sci">'+esc(v.sci)+'</em>':'')+evidence(v)+'<div id="profile">'+profile(v,null)+'</div></div><div class="dock">'+markButton(v)+'</div></article>';
+ (v.sci!==v.title?'<em class="sci">'+esc(v.sci)+'</em>':'')+
+ (M.owls[key]?'<div class="callNote"><div class="kicker">Listen for</div>'+esc(M.owls[key][6])+'</div>':'')+
+ evidence(v)+'<div id="profile">'+profile(v,null)+'</div></div><div class="dock">'+markButton(v)+'</div></article>';
  function apply(t){
   if(!current()||!t)return;
   attach(v,t);
@@ -534,7 +636,7 @@ function place(){
  '<div class="kicker">UK postcode or latitude, longitude</div><form id="placeForm"><input id="place" aria-label="Postcode or coordinates" placeholder="SW1A 1AA or 51.46, -0.28" autocomplete="off" maxlength="60"><button type="submit" class="ghost">Search here</button></form>'+
  '<div id="locationError" class="banner error" '+(problem?'':'hidden')+'>'+esc(problem)+'</div>'+
  (problem?btn('permissions','Android location settings','link small'):'')+
- '<p class="small">While in use, the app rounds GPS to 0.001° before asking iNaturalist, NBN Atlas and Android’s geocoder about the area. Postcodes go to Postcodes.io. Your sightings stay on this phone.</p>','place');
+ '<p class="small">While in use, the app rounds GPS to 0.001° before asking iNaturalist, NBN Atlas, GBIF and Android’s geocoder about the area. Postcodes go to Postcodes.io. Your sightings stay on this phone.</p>','place');
  $('#placeForm').onsubmit=e=>{e.preventDefault();manual($('#place').value.trim());};
 }
 let searchId=0;
@@ -573,7 +675,7 @@ function onFix(lat,lon,accuracy){
  if(kind==='place')closeModal();
  if(same(a,area)&&area.gps){a.label=area.label;}
  if(tab!=='near'||selected){status();return;}
- if(area?.gps&&data&&Math.hypot((a.lat-area.lat)*111000,(a.lon-area.lon)*111000*Math.cos(a.lat*Math.PI/180))<Math.min(300,area.radius*100)
+ if(area?.gps&&data&&(!M.uk(a)||data.complete.includes('eBird'))&&Math.hypot((a.lat-area.lat)*111000,(a.lon-area.lon)*111000*Math.cos(a.lat*Math.PI/180))<Math.min(300,area.radius*100)
     &&a.radius===area.radius&&Date.now()-data.time<3*3600000&&data.day===M.iso(new Date())&&!stale){
     area.accuracy=accuracy;issue='';status();return;
  }
@@ -599,7 +701,7 @@ function resumeApp(){
  else if(area&&data&&data.day!==M.iso(new Date())&&!loading&&!kind&&tab==='near'&&!selected)scan(area,true);
 }
 function settings(){
- main.innerHTML='<div class="wrap"><div class="top"><h1>Settings</h1></div><p class="small about">Critter Compass · Android 1.1</p>'+
+ main.innerHTML='<div class="wrap"><div class="top"><h1>Settings</h1></div><p class="small about">Critter Compass · Android 1.2</p>'+
  '<div class="kicker">Display</div>'+opt('themeSheet','shade','Appearance',theme==='system'?'System · follows your phone':theme==='dark'?'Dark':'Light')+
  opt('spiderChoice','hidden','Spider photos',hideSpiders?'Hidden · names still shown':'Shown')+
  '<div class="kicker rule">Field guide</div>'+opt('place','pin','Search area',area.label+' · '+area.radius+' km')+
@@ -610,17 +712,23 @@ function settings(){
  opt('open','arrow','GitHub','Source and signed releases','https://github.com/Bin2hellnbak/Critter-Compass')+'</div>';
 }
 function about(){
- sheet('Local wildlife','<p>The list combines research-grade wild animal observations on iNaturalist with accepted UK human and machine observations on the NBN Atlas. We match scientific names and keep the counts separate.</p>'+
- '<h3>Most likely</h3><p>Recent reports and records from the same calendar month carry the most weight. The ordering also considers the last five calendar years including this year, support from both sources and records within 1 km. “Recent” sorts by iNaturalist records in the last 30 days.</p>'+
- '<h3>Local reporting frequency</h3><p>Each source is compared within the same animal group and radius. The more frequent rating wins. These labels describe reports, not population size or conservation risk.</p>'+
+ sheet('Local wildlife','<p>The list combines research-grade wild animal observations on iNaturalist with accepted NBN Atlas records and eBird checklists via GBIF in the UK. We match scientific names and keep the counts separate.</p>'+
+ '<h3>Most likely</h3><p>Recent reports and records from the same calendar month carry the most weight. The ordering also considers the last five calendar years including this year, support from multiple sources and records within 1 km. “Recent” sorts by iNaturalist records in the last 30 days.</p>'+
+ '<h3>Local reporting frequency</h3><p>Each source is compared within the same animal group and radius. The highest supported rating wins. These labels describe how often a species is reported. A rarely reported animal can live close by.</p>'+
  ['Common','Uncommon','Rare','Limited'].map((r,i)=>badge({rating:r})+'<p>'+['In the most reported fifth of the group, including ties, with at least eight records in one source.','Three or more reports in a well-recorded group, below the common threshold.','Only one or two reports per source in a well-recorded group. A secretive or overlooked species may also qualify.','Too little evidence to classify confidently. A group normally needs 10 species and 100 records. Partial searches can also limit a rating.'][i]+'</p>').join('')+
+ '<h3>Owls</h3><p>Use Owls to compare calls. After sunset we can highlight a local owl with repeated reports and recent or seasonal evidence. This is a listening suggestion. We show local results first. Wider results and the UK guide are separate and have no local rarity. Use Heard in a profile to save an identification privately.</p>'+
+ '<h3>Bird checklists</h3><p>eBird reports are grouped by species at checklist locations, which may cover a route. Publication can lag. We check the added species against the British List to reduce reports of escaped birds. We scale large checklist counts down before ranking and keep their original totals in each profile.</p>'+
  '<h3>What can be missed</h3><p>Records depend on observers, identification, habitat, season and publication delays. Obscured iNaturalist records, imprecise locations and unidentified groups are excluded. A record can be near the radius boundary. No report guarantees a sighting.</p>'+
  '<p>At most 10,000 taxa per iNaturalist query and 5,000 per NBN group. Where a limit is reached the list is marked partial. Reduce the radius for a denser area.</p>'+btn('credits','Data partners and credits','ghost'),'about');
 }
 function credits(){
- const c=data?.credits||{};
+ const c={};
+ for(const source of [data,wider])for(const [key,values] of Object.entries(source?.credits||{}))c[key]=[...new Set([...(c[key]||[]),...values])];
  sheet('Sources and credits','<div class="sources"><h3>UK records</h3><p>'+link('National Biodiversity Network Atlas','https://nbnatlas.org/')+
- (data?' · '+esc(data.a.label)+' · '+day(data.time):'')+'. Data partners and datasets for this search appear below. '+link('Licences and attribution','https://docs.nbnatlas.org/cite-nbn-atlas-data/')+'.</p>'+
+ (data?' · '+esc(data.a.label)+' · '+day(data.time):'')+'. Data partners and datasets for this search and any wider owl check appear below. '+link('Licences and attribution','https://docs.nbnatlas.org/cite-nbn-atlas-data/')+'.</p>'+
+ '<h3>Bird checklists</h3><p>'+link('EOD – eBird Observation Dataset','https://www.gbif.org/dataset/'+M.eod)+' · Cornell Lab of Ornithology and contributors via GBIF · DOI 10.15468/aomfnb · '+link('CC BY 4.0','https://creativecommons.org/licenses/by/4.0/')+'. Species names from the '+link('GBIF Backbone Taxonomy','https://www.gbif.org/dataset/d7dddbf4-2cf0-4f39-9b2a-bb099caae36c')+'. Names checked against the British Ornithologists’ Union’s '+link('British List','https://bou.org.uk/british-list/')+'.</p>'+ 
+ '<h3>Owl guide</h3><p>Call and habitat notes informed by the '+link('British Trust for Ornithology','https://www.bto.org/learn/about-birds/bird-families/strigidae-owls')+' and '+link('Woodland Trust','https://www.woodlandtrust.org.uk/blog/owl-call-identification')+'.</p>'+
+ Object.values(M.owls).map(([name,,id,,author,lic])=>'<p>'+esc(name)+' · '+link(author,'https://www.inaturalist.org/photos/'+id)+' · '+link(lic,'https://creativecommons.org/licenses/'+lic.slice(3).toLowerCase()+'/4.0/')+'</p>').join('')+
  '<h3>Observations and media</h3><p>'+link('iNaturalist contributors','https://www.inaturalist.org/')+'. Open a species for its photographer and playback for its recordist. Photos and field recordings are illustrations of the species and may come from elsewhere. Sound clips are edited excerpts with level changes and noise filtering. Some background sound may remain. Non-commercial use. Individual licences apply.</p>'+
  opt('open','book','Recording credits','Original sound IDs, authors and licences','https://github.com/Bin2hellnbak/Critter-Compass/blob/main/AUDIO.md')+'<p>Magpie · '+link('Agustín Povedano','https://www.inaturalist.org/photos/119728298')+' · '+link('CC BY-NC-SA','https://creativecommons.org/licenses/by-nc-sa/4.0/')+'.</p>'+
  '<p>Cover photo · '+link('European robin by Arjan Haverkamp','https://commons.wikimedia.org/wiki/File:Erithacus_rubecula_-Netherlands-8.jpg')+' · '+link('CC BY 2.0','https://creativecommons.org/licenses/by/2.0/')+'. Display cropped to fit.</p>'+
@@ -628,23 +736,23 @@ function credits(){
  '<p>'+link('Postcodes.io','https://postcodes.io/')+' · Contains OS data © Crown copyright and database right, Royal Mail data © Royal Mail copyright and database right and National Statistics data © Crown copyright and database right. Northern Ireland data © Crown copyright and database rights, Land & Property Services.</p>'+
  [['license','Licences'],['data_provider','NBN data partners'],['data_resource','NBN datasets']].map(([k,t])=>c[k]?.length?'<h3>'+t+'</h3><ul>'+c[k].slice().sort().map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul>':'').join('')+'</div>','credits');
 }
-function toggle(v){
+function toggle(v,heard=false){
  const old=journal[v.key];let next={...journal};
- if(old)delete next[v.key];else next[v.key]={time:Date.now(),area:area.label,row:{...v}};
+ if(old)delete next[v.key];else next[v.key]={time:Date.now(),area:area.label,heard,row:{...v}};
  try{localStorage.setItem('journal',JSON.stringify(next));}catch{return toast('Storage full. Export your sightings first.');}
  journal=next;Phone.tick();
  if(old&&selected&&tab==='seen')goBack();
  else if(selected&&$('.dock'))$('.dock').innerHTML=markButton(v);
  list();
  if(old){undo={entry:old,key:v.key};toast('Removed from sightings','undo','Undo');}
- else toast(v.title+' saved','seen','Undo',v.key);
+ else toast(v.title+(heard?' · Heard':' saved'),'seen','Undo',v.key);
 }
 let undo=null;
 function exportJournal(){
  if(!Object.keys(journal).length)return toast('No sightings to export yet.');
  const quote=x=>'"'+String(x||'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
- const lines=Object.values(journal).map(({row:v,area,time})=>[v.title,v.sci,v.group,v.rating,area,new Date(time).toISOString()].map(quote).join(','));
- Phone.exportCsv('\ufeffName,Scientific name,Group,Local rating,Area,Seen UTC\r\n'+lines.join('\r\n'));
+ const lines=Object.values(journal).map(({row:v,area,time,heard})=>[v.title,v.sci,v.group,v.rating,area,new Date(time).toISOString(),heard?'Heard':'Seen'].map(quote).join(','));
+ Phone.exportCsv('\ufeffName,Scientific name,Group,Local rating,Area,Recorded UTC,Method\r\n'+lines.join('\r\n'));
 }
 document.addEventListener('click',e=>{
  if(e.target===modal){closeModal();return;}
@@ -668,7 +776,7 @@ document.addEventListener('click',e=>{
   case 'soundsOnly':soundsOnly=!soundsOnly;el.classList.toggle('active',soundsOnly);el.setAttribute('aria-pressed',String(soundsOnly));limit=45;list();break;
   case 'tab':switchTab(a);break;
   case 'search':searching=!searching;query='';limit=45;frame();if(searching)$('#query').focus();break;
-  case 'group':group=a;limit=45;$$('#groups button').forEach(b=>b.classList.toggle('active',b===el));list();break;
+  case 'group':group=a;limit=45;$$('#groups button').forEach(b=>b.classList.toggle('active',b.dataset.arg===a));list();break;
   case 'more':limit+=60;list();break;
   case 'filters':sheet('Filter and sort','<div class="kicker">Show</div><div class="chips">'+['All species','Unseen only'].map((v,i)=>btn('unseen',v,'pill'+(+unseen===i?' active':''),i)).join('')+'</div>'+btn('soundsOnly',icon('sound')+'With recordings only','pill soundFilter'+(soundsOnly?' active':''))+'<div class="kicker">Order by</div>'+
    [['Likely','Most likely','Season, proximity and reporting frequency'],['Recent','Recent reports','iNaturalist in the last 30 days'],['Name','A to Z','By species name']].map(([s,label,sub])=>opt('sort',sort===s?'check':'compass',label,sub,s)).join('')+btn('reset','Reset filters','ghost')+btn('close','Done','primary'),'filter');break;
@@ -682,6 +790,11 @@ document.addEventListener('click',e=>{
   case 'applyArea':closeModal();if(area.gps&&area.accuracy>radius*1000)toast('A wider search fits this location’s accuracy.');scan(M.area(area.lat,area.lon,radius,area.label,area.gps,area.accuracy));break;
   case 'refresh':scan(area,true);break;
   case 'retry':if(area.gps&&issue.startsWith('GPS'))gps();else scan(area,true);break;
+  case 'heard':{const v=find(a);if(v&&!journal[a])toggle(v,true);break;}
+  case 'widen':{
+   const next={...area,radius:area.radius<10?10:20};
+   radius=next.radius;scrollTo(0,0);scan(next);break;
+  }
   case 'seen':{const v=tab==='seen'?journal[a]?.row:find(a);if(v)toggle(v);break;}
   case 'undo':if(undo){journal[undo.key]=undo.entry;localStorage.setItem('journal',JSON.stringify(journal));undo=null;list();if(selected&&$('.dock'))$('.dock').innerHTML=markButton(selected);}break;
   case 'export':exportJournal();break;
@@ -697,7 +810,7 @@ document.addEventListener('click',e=>{
   case 'about':about();break;
   case 'update':Phone.options();break;
   case 'credits':credits();break;
-  case 'privacy':sheet('Privacy','<p>Location is checked while you use the app. Coordinates are rounded to three decimal places before area searches with iNaturalist and NBN Atlas. Android’s geocoder may receive the rounded location to name the area. A postcode you choose to enter goes to Postcodes.io.</p><p>The latest area, cached results, details, media and your sightings stay in app storage. The checklist is private unless you export it. Clearing app data or uninstalling removes it.</p><p>Amazon S3 delivers photos. Edited animal recordings are included in the app. GitHub receives app update checks and downloads. Network services receive normal connection information, including your IP address. You can turn off update checks in App updates.</p><p>Source links open in your browser. No account, ads or analytics.</p>','privacy');break;
+  case 'privacy':sheet('Privacy','<p>Location is checked while you use the app. Coordinates are rounded to three decimal places before area searches with iNaturalist, NBN Atlas and GBIF. GBIF receives an approximate search boundary for bird counts. The UK owl guide can also check reports within 10 or 20 km. Android’s geocoder may receive the rounded location to name the area. A postcode you choose to enter goes to Postcodes.io.</p><p>The latest area, cached results including the wider owl check, details, media and your sightings stay in app storage. The checklist is private unless you export it. Clearing app data or uninstalling removes it.</p><p>Amazon S3 delivers photos. Edited animal recordings are included in the app. GitHub receives app update checks and downloads. Network services receive normal connection information, including your IP address. You can turn off update checks in App updates.</p><p>Source links open in your browser. No account, ads or analytics.</p>','privacy');break;
  }
 });
 async function boot(){

@@ -86,12 +86,68 @@ test('Each species links to one complete, credited offline recording',()=>{
   assert.equal(ogg.toString('ascii',0,4),'OggS');assert.ok(ogg.includes('OpusHead'));
   assert.ok(ogg[ogg.lastIndexOf('OggS')+5]&4);cursor+=c.bytes;
  }
- assert.equal(cursor,bank.length);assert.ok(soundIDs.size>=171);assert.ok(!soundIDs.has(1272984));
+ assert.equal(cursor,bank.length);assert.ok(soundIDs.size>=172);assert.ok(!soundIDs.has(1272984));
  assert.equal(library['Bombus terrestris'].id,62315);
  assert.ok(Object.keys(library).filter(name=>name.startsWith('Bombus ')).length>=5);
  assert.ok(fs.readFileSync('assets/index.html','utf8').includes('media-src blob:;'));
 });
 test('All local app scripts parse and no third-party script can load',()=>{
- for(const n of ['model','app','guide','sounds'])new Function(fs.readFileSync('assets/'+n+'.js','utf8'));
+ for(const n of ['birds','model','app','guide','sounds'])new Function(fs.readFileSync('assets/'+n+'.js','utf8'));
  assert.match(fs.readFileSync('assets/index.html','utf8'),/script-src 'self';/);
+});
+const eResults=(...pairs)=>({facets:[{field:'SPECIES_KEY',counts:pairs.map(([name,count])=>({name:String(name),count}))}]});
+test('GBIF requests return only aggregate present eBird counts inside a closed local polygon',()=>{
+ const p=query(M.ebird(a,date));
+ assert.equal(p.get('datasetKey'),M.eod);assert.equal(p.get('limit'),'0');assert.equal(p.get('facet'),'speciesKey');
+ assert.equal(p.get('year'),'2022,2026');assert.equal(p.get('hasGeospatialIssue'),'false');assert.equal(p.get('occurrenceStatus'),'PRESENT');
+ assert.equal(query(M.ebird(a,date,'month')).get('month'),'1');
+ assert.equal(query(M.ebird(a,date,'owls')).get('taxonKey'),'1450');
+ assert.equal(query(M.inat(a,date,'owls')).get('taxon_id'),'19350');
+ const pts=p.get('geometry').slice(9,-2).split(',').map(x=>x.split(' ').map(Number));
+ assert.equal(pts.length,33);assert.deepEqual(pts[0],pts[32]);
+ for(const [lon,lat] of pts){
+  const km=Math.hypot((lon-a.lon)*Math.cos(a.lat*Math.PI/180),lat-a.lat)*111.32;
+  assert.ok(Math.abs(km-a.radius)<.002);
+ }
+});
+test('Checklist species are matched, checked and counted separately regardless of response order',()=>{
+ const d=M.dataset(a,date);
+ M.addEbird(d,'month',eResults([9282206,3]));
+ M.addNbn(d,'Birds',local('Strix aluco',4));
+ M.addInat(d,'all',payload('Strix aluco',7));
+ const r=eResults([9282206,14],[9282206,14],[2497295,2],[2498262,1],[999999999,2],[20315,4],[2497266,-1]);
+ M.addEbird(d,'all',r);M.addEbird(d,'all',r);
+ const rows=M.rank(d),v=d.map['Strix aluco'];
+ assert.deepEqual([rows.length,v.title,v.na,v.ia,v.ea,v.em],[2,'Tawny Owl',4,7,14,3]);
+ assert.equal(d.map['Asio flammeus'].group,'Birds');
+ assert.throws(()=>M.addEbird(d,'all',{}));
+});
+test('Bird checklists do not alter ratings or scores for insects',()=>{
+ const d=M.dataset(a,date);M.addNbn(d,'Insects',local('Bombus terrestris',12));
+ const old={...M.rank(d)[0]};M.addEbird(d,'all',eResults([9282206,250],[2497921,110]));M.rank(d);
+ assert.deepEqual(old,d.map[old.key]);
+});
+test('Owl and plural searches find owl species without confusing waterfowl or moths',()=>{
+ const [tawny,,,long]=M.owlGuide();
+ for(const s of ['owl','owls','tawny owls','Tawny','Strix aluco','strigiformes'])assert.ok(M.matches(tawny,s));
+ assert.ok(M.matches(long,'long eared owl'));assert.ok(M.matches(long,'long-eared owls'));
+ assert.ok(!M.matches({group:'Birds',title:'Waterfowl'},'owls'));assert.ok(!M.matches({group:'Insects',title:'Owl moth'},'owl'));
+ assert.ok(M.matches({title:'Red Fox'},'foxes'));assert.ok(M.matches({title:'Painted Lady Butterfly'},'butterflies'));
+});
+test('Five owl profiles work offline but cannot create local reports or local rarity',()=>{
+ const d=M.dataset(a,date),lib=require('node:vm').runInNewContext(fs.readFileSync('assets/sounds.js','utf8')+';library');
+ const owls=M.owlGuide();assert.equal(owls.length,5);
+ for(const v of owls){
+  assert.equal(lib[v.key].taxon,v.id);assert.ok(v.reference);assert.equal(v.rating,'Guide');
+  const p=M.visiblePhotos(v,null,true)[0];assert.ok(p.bundled);
+  const jpg=fs.readFileSync('assets/owl-'+p.id+'.jpg');assert.equal(jpg.readUInt16BE(0),0xffd8);
+ }
+ assert.equal(M.rank(d).length,0);assert.equal(lib['Strix aluco'].id,1759037);
+});
+test('Night suggestions require seasonal or recent local evidence and depend on the Sun at the chosen place',()=>{
+ const winter=new Date('2026-12-31T18:00:00Z'),summer=new Date('2026-06-21T18:00:00Z');
+ assert.equal(M.afterSunset(a,winter),true);assert.equal(M.afterSunset(a,summer),false);
+ const guide=M.owlGuide()[0],v={...guide,reference:false,im:2,ia:4};
+ assert.equal(M.nightOwl(a,[v],winter),v);assert.equal(M.nightOwl(a,[v],summer),null);
+ for(const bad of [guide,{...v,wider:10},{...v,im:0},{...v,im:1,ia:1}])assert.equal(M.nightOwl(a,[bad],winter),null);
 });

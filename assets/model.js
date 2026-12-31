@@ -1,11 +1,41 @@
 'use strict';
 // This module is also used in the public model tests and the live checks.
 const Model = (function () {
+  const birds = typeof BirdIndex!=='undefined'?BirdIndex:require('./birds.js');
+  const eod='4fa7b334-ce0d-4e88-aaae-2e0c138d049e';
+  const owls={
+    'Strix aluco':['Tawny Owl',19898,451350360,2048,'caroline legg','CC BY','A long hoot, a pause and a rippling finish. A sharp “ke-wick” may come from a second owl.'],
+    'Tyto alba':['Barn Owl',20445,163607771,1356,'Wade Tregaskis','CC BY-NC','A drawn-out, rasping screech. Barn owls also hiss and rarely give a rounded hoot.'],
+    'Athene noctua':['Little Owl',19998,238739562,1536,'Javisa Hun','CC BY-NC','A short rising “woop” or repeated, higher yelps. Listen for calls from an exposed perch.'],
+    'Asio otus':['Long-eared Owl',20307,133553640,1366,'caroline legg','CC BY','Adults give soft, spaced-out hoots. The recording is a youngster begging with a high, squeaky call.'],
+    'Asio flammeus':['Short-eared Owl',20315,464246803,1588,'Deborah Freeman','CC BY-NC','A clipped, barking call. A displaying male can also make a quick series of low hoots.']
+  };
+  function owlGuide(){
+    return Object.entries(owls).map(([sci,[title,id]])=>({key:sci,sci,title,id,type:'Aves',group:'Birds',reference:true,rating:'Guide'}));
+  }
+  function isOwl(v){
+    return v.group==='Birds' && (Object.hasOwnProperty.call(owls,v.key)||v.order==='Strigiformes'||
+      ['Strigidae','Tytonidae'].includes(v.family)||/\bowls?\b/i.test(v.title));
+  }
+  const normal=s=>s.toLowerCase().replace(/[-‐‑–’']/g,' ').trim().replace(/\s+/g,' ');
+  function matches(v,query){
+    const q=normal(query);
+    if(!q)return true;
+    if(/^(owls?|strigiformes)$/.test(q))return isOwl(v);
+    const names=normal([v.title,v.sci,v.key,v.nbnName,v.english,v.family,v.type,v.rating,v.group,v.order,owls[v.key]?.[0]].join(' '));
+    if(names.includes(q))return true;
+    if(q.endsWith('ies'))return names.includes(q.slice(0,-3)+'y');
+    if(q.endsWith('xes'))return names.includes(q.slice(0,-2));
+    return q.length>3&&q.endsWith('s')&&names.includes(q.slice(0,-1));
+  }
   const groups = ['Birds', 'Insects', 'Mammals', 'Other'];
   const klass = {Birds:'Aves', Insects:'Insecta', Mammals:'Mammalia'};
   const common = {Aves:'Birds', Insecta:'Insects', Mammalia:'Mammals'};
   const aliases = {'Troglodytes troglodytes':'Nannus troglodytes', 'Corvus monedula':'Coloeus monedula',
-    'Carduelis chloris':'Chloris chloris',
+    'Carduelis chloris':'Chloris chloris','Sylvia communis':'Curruca communis',
+    'Sylvia curruca':'Curruca curruca','Sylvia undata':'Curruca undata',
+    'Emberiza schoeniclus':'Schoeniclus schoeniclus','Bubulcus ibis':'Ardea ibis',
+    'Phalacrocorax aristotelis':'Gulosus aristotelis','Charadrius dubius':'Thinornis dubius',
     'Parus caeruleus':'Cyanistes caeruleus','Parus ater':'Periparus ater'};
   const key = name => aliases[name] || name;
   const photoFields = 'id:!t,attribution:!t,license_code:!t,medium_url:!t,original_dimensions:(width:!t,height:!t)';
@@ -15,6 +45,21 @@ const Model = (function () {
   const iso = d => [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
   const uk = a => a.lat>=49.7 && a.lat<=61 && a.lon>=-8.7 && a.lon<=1.9;
   const pretty = n => n && n!=='null' ? n : '';
+  // NOAA fractional year and solar zenith approximation, with time expressed in UTC.
+  function afterSunset(a,now=new Date()){
+    const y=now.getUTCFullYear(),start=Date.UTC(y,0,1);
+    const g=2*Math.PI*(now.getTime()-start-43200000)/(Date.UTC(y+1,0,1)-start);
+    const {sin,cos}=Math,deg=Math.PI/180;
+    const eq=229.18*(.000075+.001868*cos(g)-.032077*sin(g)-.014615*cos(2*g)-.040849*sin(2*g));
+    const dec=.006918-.399912*cos(g)+.070257*sin(g)-.006758*cos(2*g)+.000907*sin(2*g)-.002697*cos(3*g)+.00148*sin(3*g);
+    const angle=(now.getUTCHours()*15+now.getUTCMinutes()/4+eq/4+a.lon-180)*deg;
+    return sin(a.lat*deg)*sin(dec)+cos(a.lat*deg)*cos(dec)*cos(angle)<cos(90.833*deg);
+  }
+  function nightOwl(a,rows,now=new Date()){
+    if(!uk(a)||!afterSunset(a,now))return null;
+    return rows.find(v=>owls[v.key]&&!v.reference&&!v.wider&&Math.max(v.ia||0,v.na||0,v.ea||0)>=2&&
+      (v.im||v.nm||v.em||v.ir))||null;
+  }
   function area(lat,lon,radius,label,gps=false,accuracy=0) {
     if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw new Error('Coordinates outside range');
     return {lat:+lat.toFixed(3),lon:+lon.toFixed(3),radius:[1,3,5,10,20].find(r=>r>=radius && r*1000>=accuracy)||20,label,gps,accuracy};
@@ -26,11 +71,40 @@ const Model = (function () {
   }
   function inat(a,date,kind,page=1) {
     const params=bounds(a,date);
+    if(kind==='owls')params.taxon_id=19350;
     if(kind==='month')params.month=date.getMonth()+1;
     if(kind==='recent')params.d1=iso(new Date(date.getFullYear(),date.getMonth(),date.getDate()-29));
     if(kind==='close')params.radius=1;
     if(kind==='close')params.acc_below=250;
     return '/inat/v2/observations/species_counts?'+qs({...params,page,per_page:500,locale:'en-GB',preferred_place_id:6857,fields:countFields});
+  }
+  // Use a small inscribed polygon so a rectangular search cannot include distant corners.
+  // Only aggregate species counts are returned. eBird locations can represent a whole route.
+  function ebird(a,date,kind='all'){
+    const circle=Array.from({length:32},(_,i)=>{
+      const t=Math.PI*i/16,r=a.radius/111.32;
+      return [a.lon+Math.cos(t)*r/Math.cos(a.lat*Math.PI/180),a.lat+Math.sin(t)*r].map(x=>x.toFixed(5)).join(' ');
+    });
+    const p={datasetKey:eod,occurrenceStatus:'PRESENT',year:(date.getFullYear()-4)+','+date.getFullYear(),
+      hasGeospatialIssue:false,geometry:'POLYGON(('+[...circle,circle[0]].join(',')+'))',limit:0,facet:'speciesKey',facetLimit:1200};
+    if(kind==='month')p.month=date.getMonth()+1;
+    if(kind==='owls')p.taxonKey=1450;
+    return '/gbif/occurrence/search?'+qs(p);
+  }
+  function addEbird(d,kind,result){
+    const counts=result?.facets?.find(x=>x.field==='SPECIES_KEY')?.counts;
+    if(!Array.isArray(counts))throw Error('Missing bird counts');
+    const field=kind==='month'?'em':'ea';
+    for(const {name,count} of counts){
+      const info=birds[name];
+      if(!Array.isArray(info)||!Number.isSafeInteger(count)||count<1)continue;
+      const [sci,english,family]=info;
+      const v=row(d,sci,'Birds');
+      v[field]=Math.max(v[field]||0,count);
+      v.type='Aves';v.english=english;v.family=v.family||family;
+      v.title=v.ukName||owls[v.key]?.[0]||v.title||english||sci;
+    }
+    if(counts.length>=1200)d.partial.push('eBird');
   }
   function nbn(a,date,group,offset=0) {
     const p=new URLSearchParams({q:'kingdom:Animalia',lat:a.lat,lon:a.lon,radius:a.radius,pageSize:0,flimit:5000,foffset:offset});
@@ -52,6 +126,12 @@ const Model = (function () {
     if(v.key==='Pica pica'||v.id===891696){
       const byId=new Map(list.map(p=>[p.id,p]));byId.set(magpie.id,magpie);
       return magpieIds.map(k=>byId.get(k)).filter(Boolean);
+    }
+    const owl=owls[v.key];
+    if(owl&&(!v.id||v.id===owl[1])){
+      const [,,id,h,author,lic]=owl;
+      return [{id,w:2048,h,credit:'© '+author+' · '+lic,url:'https://inaturalist-open-data.s3.amazonaws.com/photos/'+id+'/medium.jpg',bundled:true},
+        ...list.filter(p=>p.id!==id && !(v.key==='Tyto alba'&&p.id===165796940))].filter((p,i,l)=>l.findIndex(x=>x.id===p.id)===i);
     }
     return [...new Map(list.map(p=>[p.id,p])).values()];
   }
@@ -149,25 +229,32 @@ const Model = (function () {
   function rank(d) {
     const items=Object.values(d.map);
     for(const group of groups) {
-      const sub=items.filter(r=>r.group===group),i=metrics(sub,'ia'),n=metrics(sub,'na');
+      const sub=items.filter(r=>r.group===group),i=metrics(sub,'ia'),n=metrics(sub,'na'),e=metrics(sub,'ea');
+      // Cornell checklists can greatly outnumber individual reports. Compare relative volumes.
+      const scale=Math.min(1,Math.max(i.threshold,n.threshold)/e.threshold);
       for(const v of sub) {
-        const a=rate(v.ia,i),b=rate(v.na,n);
-        let level=Math.max(a,b);
-        if(level===1&&Math.max(v.ia,v.na)>2)level=0;
-        if(level===1 && (d.partial.length||d.errors.includes('all') || d.errors.includes(group)))level=0;
+        const ea=v.ea||0,em=v.em||0;
+        const a=rate(v.ia,i),b=rate(v.na,n),c=rate(ea,e);
+        let level=Math.max(a,b,c);
+        if(level===1&&Math.max(v.ia,v.na,ea)>2)level=0;
+        if(level===1 && (d.partial.length||d.errors.includes('all') || d.errors.includes(group) ||
+          (group==='Birds'&&d.errors.includes('eBird'))))level=0;
+        if(owls[v.key])v.title=owls[v.key][0];
         v.rating=['Limited','Rare','Uncommon','Common'][level];
         // Never add overlapping provider totals or present this ordering as a probability.
         const log=Math.log1p;
-        const baseline=Math.max(log(v.ia),log(v.na));
-        const month=Math.max(log(v.im),log(v.nm));
+        // A checklist can cover a route, unlike the precision-limited local observations.
+        const baseline=Math.max(log(v.ia),log(v.na),.65*log(ea*scale));
+        const month=Math.max(log(v.im),log(v.nm),.65*log(em*scale));
         const recent=log(v.ir),close=log(v.ic);
         v.score=baseline*.55 + month*1.65 + recent*1.5 + Math.min(close,month+recent+.4)*.65
-             + (v.ia && v.na ? .45 : 0) + (v.im && v.nm ? .35 : 0);
+             + (v.ia&&v.na ? .45 : ea&&(v.na||v.ia) ? .2 : 0)
+             + (v.im&&v.nm ? .35 : em&&(v.nm||v.im) ? .15 : 0);
       }
     }
     return items.sort((a,b)=>b.score-a.score || a.title.localeCompare(b.title));
   }
-  return {groups,area,iso,uk,key,inat,nbn,bounds,details,exact,visiblePhotos,blocked,histogram,
+  return {groups,area,iso,uk,key,inat,nbn,ebird,addEbird,eod,isOwl,owlGuide,owls,matches,afterSunset,nightOwl,bounds,details,exact,visiblePhotos,blocked,histogram,
     dataset,addInat,addNbn,rank,metrics,rate,photo,gallery,size,pictureQuery,pictures};
 })();
 if(typeof module!=='undefined')module.exports=Model;

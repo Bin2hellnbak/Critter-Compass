@@ -23,7 +23,7 @@ import org.json.JSONObject;
 /** Only packaged scripts can run in this WebView. No remote document or frame is allowed. */
 public final class Main extends Activity implements LocationListener {
     private static final String HOME = "https://guide.invalid/";
-    private static final String UA = "CritterCompass/1.1 (https://github.com/Bin2hellnbak/Critter-Compass)";
+    private static final String UA = "CritterCompass/1.2 (https://github.com/Bin2hellnbak/Critter-Compass)";
     private android.widget.FrameLayout frame;
     private String preferredTheme;
     private boolean systemNight(){
@@ -74,7 +74,7 @@ public final class Main extends Activity implements LocationListener {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         if (Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(false);
-        s.setUserAgentString(s.getUserAgentString()+" CritterCompass/1.1");
+        s.setUserAgentString(s.getUserAgentString()+" CritterCompass/1.2");
         web.setWebViewClient(new Client());
         web.addJavascriptInterface(new Phone(), "Phone");
         frame = new android.widget.FrameLayout(this);
@@ -105,6 +105,7 @@ public final class Main extends Activity implements LocationListener {
         if(path.matches("/inat/v[12]/(observations(/species_counts|/histogram)?|taxa(/[0-9,]+)?)"))
             return "https://api.inaturalist.org"+path.substring(5);
         if(path.equals("/nbn/occurrences/search")) return "https://records-ws.nbnatlas.org/occurrences/search";
+        if(path.equals("/gbif/occurrence/search")) return "https://api.gbif.org/v1/occurrence/search";
         if(path.matches("/uk/postcodes/[A-Z0-9]{5,7}")) return "https://api.postcodes.io"+path.substring(3);
         if(path.matches("/wiki/[A-Za-z_()0-9.%'-]+")) return "https://en.wikipedia.org/api/rest_v1/page/summary/"+path.substring(6);
         return null;
@@ -151,7 +152,7 @@ public final class Main extends Activity implements LocationListener {
                 String route=endpoint(path);
                 if(route!=null && !req.isForMainFrame()) return api(route,u.getEncodedQuery());
                 if(path.equals("/calls.bin"))return new WebResourceResponse("application/octet-stream",null,getAssets().open("calls.bin"));
-                if(!path.matches("/(index.html|app.js|model.js|guide.js|sounds.js|style.css|robin.jpg|magpie.jpg)"))return error(404);
+                if(!path.matches("/(index.html|app.js|model.js|birds.js|guide.js|sounds.js|style.css|robin.jpg|magpie.jpg|owl-[0-9]+\\.jpg)"))return error(404);
                 String type=path.endsWith(".html")?"text/html":path.endsWith(".js")?"application/javascript":
                     path.endsWith(".css")?"text/css":"image/jpeg";
                 return new WebResourceResponse(type,type.startsWith("image")?null:"UTF-8",getAssets().open(path.substring(1)));
@@ -163,7 +164,7 @@ public final class Main extends Activity implements LocationListener {
         Uri u=Uri.parse(text);
         String host=u.getHost();
         if(!"https".equals(u.getScheme()) || host==null ||
-            !host.matches("((www|static)\\.inaturalist\\.org|en\\.wikipedia\\.org|commons\\.wikimedia\\.org|creativecommons\\.org|github\\.com|([a-z-]+\\.)*nbnatlas\\.org|postcodes\\.io|www\\.wildlifetrusts\\.org)")) return;
+            !host.matches("((www|static)\\.inaturalist\\.org|en\\.wikipedia\\.org|commons\\.wikimedia\\.org|creativecommons\\.org|github\\.com|([a-z-]+\\.)*nbnatlas\\.org|postcodes\\.io|www\\.wildlifetrusts\\.org|www\\.gbif\\.org|www\\.bto\\.org|www\\.woodlandtrust\\.org\\.uk|bou\\.org\\.uk)")) return;
         try { startActivity(new Intent(Intent.ACTION_VIEW,u)); }
         catch(Exception e){ notice("No browser available"); }
     }

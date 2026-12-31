@@ -6,7 +6,7 @@ async function get(url){
  const file='validation/'+require('crypto').createHash('sha256').update(url).digest('hex')+'.json';
  fs.mkdirSync('validation',{recursive:true});
  if(!fs.existsSync(file)){
-  await run('curl.exe',['-fsSL','--max-time','19','--retry','1','-A','CritterCompass/1.0 (github.com/Bin2hellnbak/Critter-Compass)',url.replace(/^\/inat/,'https://api.inaturalist.org').replace(/^\/nbn/,'https://records-ws.nbnatlas.org'),'-o',file]);
+  await run('curl.exe',['-fsSL','--max-time','19','--retry','1','-A','CritterCompass/1.2 (github.com/Bin2hellnbak/Critter-Compass)',url.replace(/^\/inat/,'https://api.inaturalist.org').replace(/^\/nbn/,'https://records-ws.nbnatlas.org').replace(/^\/gbif/,'https://api.gbif.org/v1'),'-o',file]);
   await wait(1150);
  }
  return JSON.parse(fs.readFileSync(file));
@@ -27,10 +27,14 @@ async function check(lat,lon,radius,label,month) {
  };
  for(const k of ['all','month','recent','close'])await counts(k);
  await nbn;
+ for(const k of ['all','month']){
+  const url=M.ebird(area,date,k).replace('2021%2C2025','2021%2C2024');
+  M.addEbird(d,k,await get(url));
+ }
  const predicted=M.rank(d);
  const check=await counts('all',true);
  const hit=arr=>arr.slice(0,10).map(v=>[v.sci,check.map[v.key]?.ia||0]);
- const model=hit(predicted), raw=hit([...predicted].sort((a,b)=>Math.max(b.ia,b.na)-Math.max(a.ia,a.na)));
+ const model=hit(predicted), raw=hit([...predicted].sort((a,b)=>Math.max(b.ia,b.na,b.ea||0)-Math.max(a.ia,a.na,a.ea||0)));
  const result={area,cutoff,end,model,raw,heldout:Object.keys(check.map).length};
  output.push(result);console.log(JSON.stringify(result));fs.writeFileSync('validation/results.json',JSON.stringify(output,null,2));
 }
