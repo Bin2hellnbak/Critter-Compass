@@ -1,0 +1,54 @@
+name: CritterCompass Android release
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: crittercompass-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify wildlife model, application and signature
+        run: |
+          set -euo pipefail
+          export PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          node --test tests/*.test.js
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if ! test -x "$tools/apksigner" || ! test -f "$ANDROID_HOME/platforms/android-35/android.jar"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          javac --release 8 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d "$RUNNER_TEMP/app" src/app/crittercompass/*.java
+          "$tools/apksigner" verify --print-certs release/CritterCompass.apk > "$RUNNER_TEMP/signer"
+          grep -F 'certificate SHA-256 digest: 4f5e12390b3f1cbe82239db6c7978c50d2316d9a8d7ec397bf74939befce5069' "$RUNNER_TEMP/signer"
+          "$tools/zipalign" -c 4 release/CritterCompass.apk
+          "$tools/aapt2" dump badging release/CritterCompass.apk > "$RUNNER_TEMP/badging"
+          python3 tests/verify_release.py "$RUNNER_TEMP/badging"
+  publish:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Publish verified local build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(jq -r '.tag' release/update.json)
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$tag" release/CritterCompass.apk release/update.json --target "$GITHUB_SHA" --title "CritterCompass $tag" --notes-file NOTES.md

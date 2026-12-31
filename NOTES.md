@@ -1,0 +1,1 @@
+Find wildlife near your phone or a UK postcode. Explore seasonal records, filter by local rarity, zoom in on reference photos and tap the speaker to hear field recordings. Keep a private checklist and export your sightings as CSV. This first release checks for signed updates when opened.
