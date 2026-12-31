@@ -1,0 +1,9 @@
+local/
+*.p12
+*.keystore
+*.jks
+*pass*.txt
+*.idsig
+*.class
+node_modules/
+.DS_Store
