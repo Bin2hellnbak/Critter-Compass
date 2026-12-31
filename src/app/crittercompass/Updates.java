@@ -43,11 +43,11 @@ final class Updates {
  void post(int id,Runnable r){a.runOnUiThread(()->{if(visible&&current(id))r.run();});}
  void message(String text){
   if(dialog!=null)dialog.dismiss();
-  dialog=new AlertDialog.Builder(a).setTitle("Critter Compass updates").setMessage(text).setPositiveButton("Close",null).show();
+  dialog=new AlertDialog.Builder(a,a.dialogTheme()).setTitle("Critter Compass updates").setMessage(text).setPositiveButton("Close",null).show();
  }
  void options(){
   cancel();
-  dialog=new AlertDialog.Builder(a).setTitle("Critter Compass updates").setMultiChoiceItems(new String[]{"Check on open","Wi-Fi only for downloads"},
+  dialog=new AlertDialog.Builder(a,a.dialogTheme()).setTitle("Critter Compass updates").setMultiChoiceItems(new String[]{"Check on open","Wi-Fi only for downloads"},
     new boolean[]{prefs.getBoolean("auto",true),prefs.getBoolean("wifi",true)},
     (d,i,on)->prefs.edit().putBoolean(i==0?"auto":"wifi",on).apply())
     .setPositiveButton("Check now",(d,i)->check(true)).setNegativeButton("Close",null).show();
@@ -111,10 +111,10 @@ final class Updates {
   String details=available.optString("notes");
   boolean limited=prefs.getBoolean("wifi",true)&&wifi()==null;
   String info=details+"\n\n"+String.format(Locale.UK,"%.0f KB",bytes/1024.0)+(limited?" · Wi-Fi unavailable":"");
-  dialog=new AlertDialog.Builder(a).setTitle("Critter Compass "+available.optString("tag")+" available").setMessage(info)
+  dialog=new AlertDialog.Builder(a,a.dialogTheme()).setTitle("Critter Compass "+available.optString("tag")+" available").setMessage(info)
     .setNegativeButton("Later",null).setPositiveButton("Update",(d,i)->{
      if(!limited){download(false);return;}
-     dialog=new AlertDialog.Builder(a).setTitle("Use mobile data once?")
+     dialog=new AlertDialog.Builder(a,a.dialogTheme()).setTitle("Use mobile data once?")
       .setMessage("Wi-Fi is unavailable. Your Wi-Fi preference will stay on for future downloads.")
       .setNegativeButton("Cancel",null).setPositiveButton("Use data",(v,j)->download(true)).show();
     }).show();
@@ -136,7 +136,7 @@ final class Updates {
  }
  void download(boolean allowData){
   cancel();int id=generation;JSONObject m=available;
-  dialog=new AlertDialog.Builder(a).setTitle("Updating Critter Compass").setMessage("Downloading and verifying… Keep this screen open.")
+  dialog=new AlertDialog.Builder(a,a.dialogTheme()).setTitle("Updating Critter Compass").setMessage("Downloading and verifying… Keep this screen open.")
    .setCancelable(false).setNegativeButton("Cancel",(d,w)->cancel()).show();
   thread=new Thread(()->{
    File tmp=null;

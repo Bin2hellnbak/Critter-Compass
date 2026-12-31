@@ -53,10 +53,43 @@ test('Only attributed open images from the media host are displayed',()=>{
  assert.equal(M.size(M.photo(p),'original'),'https://inaturalist-open-data.s3.amazonaws.com/photos/44/original.jpg');
  assert.equal(M.photo({...p,license_code:null}),null);assert.equal(M.photo({...p,medium_url:'https://example.com/file.jpg'}),null);
 });
-test('Sound clips must be visible, licensed, on the media host and match the animal',()=>{
- const f={file_url:'https://static.inaturalist.org/sounds/5.m4a?100',license_code:'cc-by',attribution:'Author'};
- const result={results:[{id:6,taxon:{id:9,ancestor_ids:[1,5]},sounds:[f,{...f,hidden:true},{...f,license_code:null},{...f,file_url:'http://random.example/5.m4a'}]}]};
- assert.equal(M.clips(result,5).length,1);assert.equal(M.clips(result,7).length,0);
+test('The magpie always leads with the reviewed adult, even with old cache and journal photos',()=>{
+ const bad={id:270119612},adult={id:103446096};
+ const v={key:'Pica pica',group:'Birds',photo:bad};
+ assert.deepEqual(M.visiblePhotos(v,{photos:[bad,adult,{id:99}]},true).map(p=>p.id),[119728298,adult.id]);
+ assert.equal(M.visiblePhotos(v,null,false)[0].id,119728298);
+ assert.equal(M.photo({id:bad.id,license_code:'cc-by',medium_url:'https://inaturalist-open-data.s3.amazonaws.com/photos/270119612/medium.jpg'}),null);
+ assert.ok(fs.statSync('assets/magpie.jpg').size>100000);
+});
+test('Photo hiding covers known spiders, cached arachnids and unclassified animals until resolved',()=>{
+ const p={id:5},v={title:'Test',key:'Test species',group:'Other',photo:p};
+ for(const item of [v,{...v,type:'Arachnida'},{...v,title:'Garden Spider'}]){
+  assert.deepEqual(M.visiblePhotos(item,null,true),[]);
+  assert.deepEqual(M.visiblePhotos(item,null,false),[p]);
+ }
+ for(const tax of [{class:'Arachnida'},{order:'Araneae'},{order:'Araneae',class:'Unknown'}])
+  assert.deepEqual(M.visiblePhotos(v,{tax,photos:[p]},true),[]);
+ assert.deepEqual(M.visiblePhotos(v,{tax:{class:'Amphibia'}},true),[p]);
+ for(const group of ['Mammals','Birds','Insects'])assert.deepEqual(M.visiblePhotos({...v,group},null,true),[p]);
+});
+test('Each species links to one complete, credited offline recording',()=>{
+ const {calls,library}=require('node:vm').runInNewContext(fs.readFileSync('assets/sounds.js','utf8')+'\n;({calls,library})');
+ const bank=fs.readFileSync('assets/calls.bin'),credits=fs.readFileSync('AUDIO.md','utf8');
+ const soundIDs=new Set(),taxa=new Set();let cursor=0;
+ for(const [name,c] of Object.entries(library)){
+  assert.equal(M.key(name),name);assert.equal(calls[name],c.taxon);
+  assert.ok(c.obs>0&&c.id>0&&c.taxon>0&&c.label&&c.credit.includes('CC'));
+  assert.ok(!soundIDs.has(c.id)&&!taxa.has(c.taxon));soundIDs.add(c.id);taxa.add(c.taxon);
+  assert.ok(credits.includes('/observations/'+c.obs+')')&&credits.includes('/sounds/'+c.id+'.'));
+  assert.ok(c.bytes>500&&c.offset===cursor);
+  const ogg=bank.subarray(cursor,cursor+c.bytes);
+  assert.equal(ogg.toString('ascii',0,4),'OggS');assert.ok(ogg.includes('OpusHead'));
+  assert.ok(ogg[ogg.lastIndexOf('OggS')+5]&4);cursor+=c.bytes;
+ }
+ assert.equal(cursor,bank.length);assert.ok(soundIDs.size>=171);assert.ok(!soundIDs.has(1272984));
+ assert.equal(library['Bombus terrestris'].id,62315);
+ assert.ok(Object.keys(library).filter(name=>name.startsWith('Bombus ')).length>=5);
+ assert.ok(fs.readFileSync('assets/index.html','utf8').includes('media-src blob:;'));
 });
 test('All local app scripts parse and no third-party script can load',()=>{
  for(const n of ['model','app','guide','sounds'])new Function(fs.readFileSync('assets/'+n+'.js','utf8'));

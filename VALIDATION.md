@@ -1,4 +1,10 @@
-# Critter Compass 1.0 checks
+# Critter Compass 1.1 checks
+
+## Playback and display
+
+- Reviewed candidate recordings by ear and excluded clips with ambiguous subjects or distracting sound. The collection has 171 species, including five species of bumblebee. Selection relies on contributor and community identifications. It is possible for recordings to include other wildlife, weather or background sounds.
+- Decoded every bundled clip in Chrome and checked that it contained a signal. Excerpts last 0.91 to 4.30 seconds. Played the robin and buff-tailed bumblebee through the list controls and tested playback with the network disabled. Checked the recordings filter and tap-to-stop.
+- Tested the first-open prompt with and without a saved area. Checked hidden spider thumbnails, profile, external-link warning, journal and checkmarks, the settings toggle, light and dark overrides, system changes and persistence on reload. Confirmed the new magpie lead image in list and profile. Model tests check legacy cached photos and recording identity. The release test compares bundled assets with the repository files.
 
 ## Retrospective ranking test
 
@@ -18,7 +24,7 @@ Run `node tests/backtest.cjs` from the repository root for a network check using
 
 ## Application checks
 
-- Unit tests cover date boundaries, accuracy filters, UK record selection, aliases, repeated counts, sparse data, seasonal ranking, and photo and audio licence and identity checks.
+- Unit tests cover date boundaries, accuracy filters, UK record selection, aliases, repeated counts, sparse data, seasonal ranking, and media filtering and recording identity.
 - Tested the packaged interface in headless Chrome at 393 × 818 and 320 × 640 with a simulated Android bridge and captured public responses for Richmond Park. Exercised the list, rare insect filter, search, saved sightings, CSV content, undo, media viewer, playback of a robin recording, local records chart, credits and reload with the network unavailable.
 - Live searches exercised parkland, coastal and Highland points. A failed NBN request was retried successfully. Services can time out.
 - Android SDK tools checked Java compilation, the signed APK, package metadata and ZIP alignment. Hardware location, actual permission dialogs, device audio routing and Android’s installer still need physical-device testing.

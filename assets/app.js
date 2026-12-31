@@ -7,6 +7,8 @@ const day=t=>new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short'
 const monthName=()=>new Date(data.day+'T12:00').toLocaleDateString('en-GB',{month:'long'});
 const clock=t=>new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
 const symbols={
+ shade:'<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
+ hidden:'<path d="M3 3l18 18M9 5a12 12 0 0 1 13 7l-3 4M6 6a20 20 0 0 0-4 6q4 9 14 6m-7-9a4 4 0 0 0 6 6"/>',
  pin:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>',
  compass:'<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z"/>',
  search:'<circle cx="10.5" cy="10.5" r="7.3"/><path d="m16 16 5 5"/>',
@@ -41,8 +43,29 @@ const read=(name,fallback)=>{try{return JSON.parse(localStorage.getItem(name))??
 const sleep=t=>new Promise(r=>setTimeout(r,t));
 let journal=read('journal',{}),area=read('area',null),data=null,rows=[],tab='near',group='All',rarity='All',sort='Likely',unseen=false,query='',searching=false,limit=45;
 let loading=false,locating=false,stale=false,problem='',issue='',gen=0,selected=null,selection=0,toastTimer,radius=area?.radius||3,kind='',lastGPS=0;
-let media={},batchQueue=new Set(),batchTimer,photoObserver,discovered={};
-const photoUrl=(p,kind)=>p.id===591732718&&kind!=='original'?'robin.jpg':M.size(p,kind);
+let media={},batchQueue=new Set(),batchTimer,photoObserver;
+const photoUrl=(p,kind)=>p.id===119728298?'magpie.jpg':p.id===591732718&&kind!=='original'?'robin.jpg':M.size(p,kind);
+let hideSpiders=read('spiderPhotos',null)!=='show',startPending=read('spiderPhotos',null)===null;
+let theme=read('appearance','system'),soundsOnly=false;
+const mediaQuery=matchMedia('(prefers-color-scheme: dark)');
+function appearance(){
+ const night=theme==='dark'||(theme==='system'&&(window.Phone?.night?Phone.night():mediaQuery.matches));
+ document.documentElement.dataset.theme=night?'dark':'light';
+ if(window.Phone?.appearance)Phone.appearance(theme);
+}
+mediaQuery.addListener(appearance);appearance();
+function spiderChoice(first){
+ const info='<p>Spiders will still appear by name, with their details and checkmarks. Hiding photos also covers other arachnids and animals whose group is still unknown.</p>';
+ const choices=btn('spiders',icon('hidden')+'Hide photos','primary','hide')+btn('spiders','Show photos','ghost','show');
+ if(!first)return sheet('Spider photos',info+choices,'spiders');
+ nav.hidden=true;
+ main.innerHTML='<div class="start"><header>'+brand+'</header><section><span class="symbol">'+icon('hidden')+'</span><h1>Show spider photos?</h1>'+info+choices+'<small>Change this any time in Settings.</small></section></div>';
+}
+function themeSheet(){
+ sheet('Appearance',['system','light','dark'].map((v,i)=>opt('theme',v===theme?'check':'shade',['System','Light','Dark'][i],i===0?'Follow your phone’s theme':'',v)).join(''),'theme');
+}
+function hiddenFor(v){return M.blocked(v,media[v.key],hideSpiders);}
+function pictures(v){return M.visiblePhotos(v,media[v.key],hideSpiders);}
 const db=new Promise(resolve=>{
  const req=indexedDB.open('compass',1);
  req.onupgradeneeded=()=>req.result.createObjectStore('cache');
@@ -106,7 +129,7 @@ function frame(){
  const near=tab==='near';
  main.innerHTML='<div class="wrap"><div class="top between">'+(near?brand:'<h1>Sightings</h1>')+'<div class="flex">'+
  ib('search','search','Search species','iconBtn'+(searching?' on':''))+
- (near?ib('filters','more','Filter and sort','iconBtn'+(unseen||rarity!=='All'||sort!=='Likely'?' on':'')):ib('export','export','Export sightings'))+'</div></div>'+
+ (near?ib('filters','more','Filter and sort','iconBtn'+(unseen||soundsOnly||rarity!=='All'||sort!=='Likely'?' on':'')):ib('export','export','Export sightings'))+'</div></div>'+
  (near?btn('place',icon('pin')+'<span class="cut" id="placeLabel">'+esc(area.label)+'</span><span class="thin">·</span>'+area.radius+' km'+icon('down'),'area'):
  '<p class="small about">Your field journal · Saved on this phone</p>')+
  (searching?'<div class="searchbar flex">'+icon('search')+'<input type="search" id="query" placeholder="Common or scientific name" value="'+esc(query)+'" aria-label="Search species">'+ib('search','close','Close search')+'</div>':'')+
@@ -130,20 +153,20 @@ function results(){
  let all=tab==='seen'?Object.values(journal).sort((a,b)=>b.time-a.time).map(o=>o.row):rows;
  const items=all.filter(v=>(group==='All'||v.group===group)&&
   (!q||[v.title,v.sci,v.nbnName,v.family,v.type,v.rating].join(' ').toLocaleLowerCase().includes(q))&&
-  (tab==='seen'||((rarity==='All'||rarity===v.rating)&&(!unseen||!journal[v.key]))));
+  (tab==='seen'||((rarity==='All'||rarity===v.rating)&&(!unseen||!journal[v.key])&&(!soundsOnly||canPlay(v)))));
  if(tab==='near'&&sort==='Name')items.sort((a,b)=>a.title.localeCompare(b.title));
  if(tab==='near'&&sort==='Recent')items.sort((a,b)=>b.ir-a.ir||b.score-a.score);
  return items;
 }
 const badge=v=>'<span class="flag '+v.rating+'">'+v.rating+'</span>';
-const canPlay=v=>!!(calls[v.key]||discovered[v.key]);
+const canPlay=v=>!!(v&&library[v.key]&&(!v.id||v.id===library[v.key].taxon));
 function speaker(v,titled=false){
  const on=playing?.key===v.key;
  return canPlay(v)?btn('sound',icon(on?'stop':'sound')+(titled?(on?'Stop':'Listen'):''),'iconBtn play'+(on?' on':'')+(titled?' titled':''),v.key,(on?'Stop ':'Listen to ')+v.title):'';
 }
 function rowHtml(v){
- const marked=!!journal[v.key],p=v.photo||media[v.key]?.photos?.[0];
- const thumb='<span class="thumb" data-key="'+esc(v.key)+'">'+icon(symbols[v.group]?v.group:'leaf')+
+ const marked=!!journal[v.key],p=pictures(v)[0];
+ const thumb='<span class="thumb" data-key="'+esc(v.key)+'">'+(hiddenFor(v)?'<span aria-label="Photo hidden">'+icon('hidden')+'</span>':icon(symbols[v.group]?v.group:'leaf'))+
  (p?'<img loading="lazy" src="'+esc(photoUrl(p,'small'))+'" alt="">':'')+'</span>';
  const core='<span class="grow"><span class="name">'+esc(v.title)+'</span>'+
  (tab==='seen'?'<span class="sci">'+esc(day(journal[v.key].time))+' · '+esc(journal[v.key].area)+'</span>':v.sci!==v.title?'<em class="sci">'+esc(v.sci)+'</em>':'')+badge(v)+'</span>';
@@ -153,7 +176,7 @@ function list(){
  const box=$('#results'); if(!box)return;
  photoObserver?.disconnect();
  const r=results(),near=tab==='near',title=near?(sort==='Recent'?'Recent reports':sort==='Name'?'All species':r.some(x=>x.im||x.nm||x.ir)?'Most likely':'Recorded here'):'Your finds';
- const titleLine='<div class="between section"><div><h2>'+title+'</h2><div class="small">'+num(r.length)+' species'+(near&&data?' · '+monthName():'')+(unseen&&near?' · Unseen':'')+'</div></div>'+
+ const titleLine='<div class="between section"><div><h2>'+title+'</h2><div class="small">'+num(r.length)+' species'+(near&&data?' · '+monthName():'')+(unseen&&near?' · Unseen':'')+(soundsOnly&&near?' · Audio':'')+'</div></div>'+
  (near?'<label class="select"><select id="rarity" aria-label="Local rarity">'+['All','Common','Uncommon','Rare','Limited'].map(x=>'<option value="'+x+'"'+(rarity===x?' selected':'')+'>'+(x==='All'?'All rarities':x)+'</option>').join('')+'</select>'+icon('down')+'</label>':'')+'</div>';
  box.innerHTML=titleLine;
  if(near)$('#rarity').onchange=e=>{rarity=e.target.value;limit=45;list();};
@@ -170,7 +193,7 @@ function list(){
  watchPhotos();
 }
 function reset(){
- group='All';sort='Likely';unseen=false;rarity='All';query='';searching=false;limit=45;
+ group='All';sort='Likely';unseen=false;soundsOnly=false;rarity='All';query='';searching=false;limit=45;
 }
 function refreshList(){
  if(tab==='near'&&$('#results')){status();list();}
@@ -253,7 +276,7 @@ function watchPhotos(){
  photoObserver=new IntersectionObserver(entries=>{
   for(const e of entries){
    if(!e.isIntersecting||e.target.querySelector('img'))continue;
-   const v=find(e.target.dataset.key);if(!v)continue;
+   const v=find(e.target.dataset.key);if(!v||(hideSpiders&&v.type==='Arachnida'))continue;
    batchQueue.add(v);photoObserver.unobserve(e.target);
   }
   clearTimeout(batchTimer);batchTimer=setTimeout(photoBatch,180);
@@ -262,7 +285,7 @@ function watchPhotos(){
 }
 function visibleKey(v){return $$('.thumb').some(el=>{if(el.dataset.key!==v.key)return false;const box=el.getBoundingClientRect();return box.bottom>-300&&box.top<innerHeight+300;});}
 function putImage(v){
- const p=v.photo||media[v.key]?.photos?.[0]; if(!p)return;
+ const p=pictures(v)[0]; if(!p)return;
  for(const el of $$('.thumb'))if(el.dataset.key===v.key&&!el.querySelector('img')){
   const img=new Image();img.alt='';img.src=photoUrl(p,'small');el.appendChild(img);
  }
@@ -283,6 +306,7 @@ function metadata(t){
 }
 function attach(v,meta){
  media[v.key]=meta;
+ if(hiddenFor(v))for(const el of $$('.thumb'))if(el.dataset.key===v.key)el.innerHTML=icon('hidden');
  if(meta.id)v.id=meta.id;
  if(meta.photos?.length && (!v.photo||Math.min(v.photo.w,v.photo.h)<750))v.photo=meta.photos[0];
  putImage(v);
@@ -332,7 +356,7 @@ document.addEventListener('error',e=>{
  else if(el)el.textContent='Photo unavailable offline';
 },true);
 
-let playing=null,audio=null,soundTimer,clipCache={};
+let playing=null,audio=null,objectURL=null,recordingFile=null;
 function syncSpeakers(){
  for(const el of $$('.play')){
   const on=playing?.key===el.dataset.arg;
@@ -341,50 +365,36 @@ function syncSpeakers(){
  }
 }
 function stopSound(){
- clearTimeout(soundTimer);playing=null;
+ playing=null;
  if(audio){audio.onended=null;audio.onerror=null;audio.pause();audio.removeAttribute('src');audio.load();audio=null;}
+ if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null;}
  $('#player').hidden=true;document.body.classList.remove('playing');syncSpeakers();
 }
 function showPlayer(v,clip){
  const player=$('#player');player.hidden=false;document.body.classList.add('playing');
- player.innerHTML='<div class="flex">'+icon('sound')+'<div class="grow"><strong>'+esc(v.title)+'</strong>'+
- (clip?link(clip.credit+' ↗',clip.source,'credit'):'<span class="credit">Loading field recording…</span>')+'</div>'+ib('stop','stop','Stop recording')+'</div>';
-}
-async function getClips(v,priority=true){
- const id=v.id||calls[v.key];if(!id)return [];
- if(clipCache[id])return clipCache[id];
- const cache=await saved('sound:'+id);
- if(cache&&Date.now()-cache.at<7*86400000)return clipCache[id]=cache.clips;
- let clips=[];
- for(const local of [true,false]){
-  clips=M.clips(await api(M.recordings(id,local),priority,()=>priority?playing?.key===v.key:selected===v),id);
-  if(clips.length)break;
- }
- if(clips.length)saved('sound:'+id,{at:Date.now(),clips});
- return clipCache[id]=clips;
+ player.innerHTML='<div class="flex">'+icon('sound')+'<div class="grow"><strong>'+esc(v.title)+'</strong> · '+esc(clip.label)+link(clip.credit+' ↗','https://www.inaturalist.org/observations/'+clip.obs,'credit')+'</div>'+ib('stop','stop','Stop recording')+'</div><progress value="0" max="1"></progress>';
 }
 async function listen(v){
- const was=playing?.key===v.key;stopSound();if(was)return;
- const token=playing={key:v.key};showPlayer(v);syncSpeakers();
+ const was=playing?.key===v?.key;stopSound();if(was||!canPlay(v))return;
+ const clip=library[v.key],token=playing={key:v.key};showPlayer(v,clip);syncSpeakers();
  try{
-  const clips=await getClips(v);
-  if(playing!==token)return;
-  for(const clip of clips.slice(0,4)){
-   const el=new Audio();audio=el;el.preload='none';el.src=clip.url;
-   try{
-    await Promise.race([el.play(),sleep(12000).then(()=>{throw new Error('Slow audio')})]);
-    if(playing!==token){el.pause();return;}
-    showPlayer(v,clip);el.onended=stopSound;el.onerror=stopSound;
-    soundTimer=setTimeout(stopSound,12000);return;
-   }catch(e){el.pause();if(playing!==token)return;}
-  }
- }catch{}
- if(playing===token){stopSound();toast('Recording unavailable. Try again online.');}
+  if(!recordingFile)recordingFile=fetch('calls.bin').then(r=>{if(!r.ok)throw Error('Missing recordings');return r.blob();}).catch(e=>{recordingFile=null;throw e});
+  const bank=await recordingFile;if(playing!==token)return;
+  if(clip.offset+clip.bytes>bank.size)throw Error('Incomplete recording');
+  const el=audio=new Audio();
+  objectURL=URL.createObjectURL(bank.slice(clip.offset,clip.offset+clip.bytes,'audio/ogg'));
+  el.src=objectURL;
+  el.ontimeupdate=()=>{if(playing===token&&el.duration)$('#player progress').value=el.currentTime/el.duration;};
+  el.onended=()=>{if(playing===token)stopSound();};
+  el.onerror=()=>{if(playing===token){stopSound();toast('Could not play recording.');}};
+  await el.play();if(playing!==token)el.pause();
+ }catch{if(playing===token){stopSound();toast('Could not play recording.');}}
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopSound();});
 
 let photos=[],imageIndex=0;
 function hero(v){
+ if(hiddenFor(v))return '<div class="between covered">'+ib('back','back','Back to species','round')+'<span class="flex small">'+icon('hidden')+' Photo hidden</span></div>';
  const p=photos[0];
  return '<div class="hero">'+(p?btn('gallery','<img src="'+photoUrl(p,'large')+'" alt="'+esc(v.title)+'">','expand','','View full photograph'):'<span>'+icon('photo')+' &nbsp; Reference photo unavailable</span>')+
  '<div class="between">'+ib('back','back','Back to species','round')+(p?ib('gallery','expand','Open gallery','round'):'')+'</div>'+
@@ -392,10 +402,11 @@ function hero(v){
  (p?'<div style="padding:16px var(--g) 0">'+link(p.credit+' ↗','https://www.inaturalist.org/photos/'+p.id,'credit small')+'</div>':'');
 }
 function gallery(index=0){
+ if(!selected||hiddenFor(selected)||!photos.length)return;
  kind='gallery';modal.hidden=false;imageIndex=(index+photos.length)%photos.length;
  const p=photos[imageIndex];if(!p)return closeModal();
  modal.innerHTML='<div class="viewer"><div class="between">'+ib('close','close','Close photo','round')+
- '<span>'+esc(selected.title)+'</span>'+ib('zoom','search','Zoom photo','round')+'</div><div class="viewport"><img alt="'+esc(selected.title)+'" src="'+M.size(p,'original')+'"></div>'+
+ '<span>'+esc(selected.title)+'</span>'+ib('zoom','search','Zoom photo','round')+'</div><div class="viewport"><img alt="'+esc(selected.title)+'" src="'+photoUrl(p,'original')+'"></div>'+
  link(p.credit+' ↗','https://www.inaturalist.org/photos/'+p.id,'credit')+'<div class="between">'+ib('prev','back','Previous photo','round')+
  '<small style="color:white">'+(imageIndex+1)+' / '+photos.length+(p.w?' · '+p.w+' × '+p.h:'')+'</small>'+ib('next','next','Next photo','round')+'</div></div>';
  const port=$('.viewport'),img=port.querySelector('img');
@@ -462,13 +473,13 @@ async function openSpecies(key){
  const v=find(key);if(!v)return;
  const token=++selection;selected=v;const current=()=>token===selection;
  document.body.style.overflow='hidden';detail.hidden=false;detail.scrollTop=0;$('#toast').hidden=true;
- photos=v.photo?[v.photo]:[];
+ photos=pictures(v);
  detail.innerHTML='<article><div id="hero">'+hero(v)+'</div><div class="body"><div class="between">'+badge(v)+'<div id="soundSlot">'+speaker(v,true)+'</div></div><h1>'+esc(v.title)+'</h1>'+
  (v.sci!==v.title?'<em class="sci">'+esc(v.sci)+'</em>':'')+evidence(v)+'<div id="profile">'+profile(v,null)+'</div></div><div class="dock">'+markButton(v)+'</div></article>';
  function apply(t){
   if(!current()||!t)return;
   attach(v,t);
-  photos=[...new Map([...(v.photo?[v.photo]:[]),...t.photos].map(p=>[p.id,p])).values()];
+  photos=pictures(v);
   $('#hero').innerHTML=hero(v);$('#profile').innerHTML=profile(v,t);
  }
  const cached=media[key]||await saved('tax:'+key);if(!current())return;
@@ -491,11 +502,7 @@ async function openSpecies(key){
     const h=r.results.month_of_year;if(current()&&$('#chart'))$('#chart').innerHTML=renderChart(h);saved(c,h);
    }).catch(()=>{});
   }
-  if(!canPlay(v)&&['Birds','Mammals'].includes(v.group) && (await getClips(v,false)).length){
-    discovered[v.key]=true;
-    if(current())$('#soundSlot').innerHTML=speaker(v,true);
-    list();
-  }
+
  }catch{if(current()&&!cached)$('#profile').insertAdjacentHTML('afterbegin','<div class="banner">Some details need a connection.</div>');}
 }
 
@@ -509,6 +516,7 @@ function closeModal(){
  if(detail.hidden)document.body.style.overflow='';
 }
 function goBack(){
+ if(startPending)return false;
  if(!modal.hidden){closeModal();return true;}
  if(!detail.hidden){
   stopSound();detail.hidden=true;detail.innerHTML='';selection++;selected=null;document.body.style.overflow='';return true;
@@ -585,13 +593,16 @@ function fixFailed(reason){
  status();if(!area||kind==='place')place();else toast(problem);
 }
 function resumeApp(){
+ if(startPending)return;
  if(locating||loading)return;
  if(area?.gps&&!problem&&Date.now()-lastGPS>180000&&tab==='near'&&!selected&&!kind)gps();
  else if(area&&data&&data.day!==M.iso(new Date())&&!loading&&!kind&&tab==='near'&&!selected)scan(area,true);
 }
 function settings(){
- main.innerHTML='<div class="wrap"><div class="top"><h1>Settings</h1></div><p class="small about">Critter Compass · Android 1.0</p>'+
- '<div class="kicker">Field guide</div>'+opt('place','pin','Search area',area.label+' · '+area.radius+' km')+
+ main.innerHTML='<div class="wrap"><div class="top"><h1>Settings</h1></div><p class="small about">Critter Compass · Android 1.1</p>'+
+ '<div class="kicker">Display</div>'+opt('themeSheet','shade','Appearance',theme==='system'?'System · follows your phone':theme==='dark'?'Dark':'Light')+
+ opt('spiderChoice','hidden','Spider photos',hideSpiders?'Hidden · names still shown':'Shown')+
+ '<div class="kicker rule">Field guide</div>'+opt('place','pin','Search area',area.label+' · '+area.radius+' km')+
  opt('refresh','refresh','Refresh records',data?'Last search '+day(data.time)+' at '+clock(data.time):'Try the current area again')+
  opt('export','export','Export sightings',Object.keys(journal).length+' saved species · CSV file')+
  '<div class="kicker rule">About</div>'+opt('about','info','How the list works','Local rarity, season and coverage')+opt('credits','book','Sources and credits','Data partners, photography and recordings')+
@@ -610,7 +621,8 @@ function credits(){
  const c=data?.credits||{};
  sheet('Sources and credits','<div class="sources"><h3>UK records</h3><p>'+link('National Biodiversity Network Atlas','https://nbnatlas.org/')+
  (data?' · '+esc(data.a.label)+' · '+day(data.time):'')+'. Data partners and datasets for this search appear below. '+link('Licences and attribution','https://docs.nbnatlas.org/cite-nbn-atlas-data/')+'.</p>'+
- '<h3>Observations and media</h3><p>'+link('iNaturalist contributors','https://www.inaturalist.org/')+'. Open a species for its photographer and playback for its recordist. Photos and field recordings are illustrations of the species and may come from elsewhere. Other animals and background sounds may be audible. Non-commercial use. Individual licences apply.</p>'+
+ '<h3>Observations and media</h3><p>'+link('iNaturalist contributors','https://www.inaturalist.org/')+'. Open a species for its photographer and playback for its recordist. Photos and field recordings are illustrations of the species and may come from elsewhere. Sound clips are edited excerpts with level changes and noise filtering. Some background sound may remain. Non-commercial use. Individual licences apply.</p>'+
+ opt('open','book','Recording credits','Original sound IDs, authors and licences','https://github.com/Bin2hellnbak/Critter-Compass/blob/main/AUDIO.md')+'<p>Magpie · '+link('Agustín Povedano','https://www.inaturalist.org/photos/119728298')+' · '+link('CC BY-NC-SA','https://creativecommons.org/licenses/by-nc-sa/4.0/')+'.</p>'+
  '<p>Cover photo · '+link('European robin by Arjan Haverkamp','https://commons.wikimedia.org/wiki/File:Erithacus_rubecula_-Netherlands-8.jpg')+' · '+link('CC BY 2.0','https://creativecommons.org/licenses/by/2.0/')+'. Display cropped to fit.</p>'+
  '<p>Species summaries from '+link('Wikipedia','https://en.wikipedia.org/')+' via iNaturalist · '+link('CC BY-SA','https://creativecommons.org/licenses/by-sa/4.0/')+'. Further UK guidance from '+link('The Wildlife Trusts','https://www.wildlifetrusts.org/wildlife-explorer')+'.</p>'+
  '<p>'+link('Postcodes.io','https://postcodes.io/')+' · Contains OS data © Crown copyright and database right, Royal Mail data © Royal Mail copyright and database right and National Statistics data © Crown copyright and database right. Northern Ireland data © Crown copyright and database rights, Land & Property Services.</p>'+
@@ -640,12 +652,25 @@ document.addEventListener('click',e=>{
  const a=el.dataset.arg,action=el.dataset.do;
  if(el.closest('#toast'))$('#toast').hidden=true;
  switch(action){
-  case 'open':Phone.open(a);break;
+  case 'open':
+   if(selected&&hiddenFor(selected)&&el.closest('#detail')){
+    sheet('Open external page?','<p>This website may show photos you’ve hidden in Critter Compass.</p>'+btn('close','Stay here','primary')+btn('leave','Open website','ghost',a),'external');
+   }else Phone.open(a);
+   break;
+  case 'leave':closeModal();Phone.open(a);break;
+  case 'themeSheet':themeSheet();break;
+  case 'theme':theme=a;localStorage.setItem('appearance',JSON.stringify(theme));appearance();closeModal();settings();break;
+  case 'spiderChoice':spiderChoice(false);break;
+  case 'spiders':{
+   hideSpiders=a!=='show';localStorage.setItem('spiderPhotos',JSON.stringify(a));
+   if(startPending){startPending=false;main.innerHTML='';boot();}else{closeModal();settings();}break;
+  }
+  case 'soundsOnly':soundsOnly=!soundsOnly;el.classList.toggle('active',soundsOnly);el.setAttribute('aria-pressed',String(soundsOnly));limit=45;list();break;
   case 'tab':switchTab(a);break;
   case 'search':searching=!searching;query='';limit=45;frame();if(searching)$('#query').focus();break;
   case 'group':group=a;limit=45;$$('#groups button').forEach(b=>b.classList.toggle('active',b===el));list();break;
   case 'more':limit+=60;list();break;
-  case 'filters':sheet('Filter and sort','<div class="kicker">Show</div><div class="chips">'+['All species','Unseen only'].map((v,i)=>btn('unseen',v,'pill'+(+unseen===i?' active':''),i)).join('')+'</div><div class="kicker">Order by</div>'+
+  case 'filters':sheet('Filter and sort','<div class="kicker">Show</div><div class="chips">'+['All species','Unseen only'].map((v,i)=>btn('unseen',v,'pill'+(+unseen===i?' active':''),i)).join('')+'</div>'+btn('soundsOnly',icon('sound')+'With recordings only','pill soundFilter'+(soundsOnly?' active':''))+'<div class="kicker">Order by</div>'+
    [['Likely','Most likely','Season, proximity and reporting frequency'],['Recent','Recent reports','iNaturalist in the last 30 days'],['Name','A to Z','By species name']].map(([s,label,sub])=>opt('sort',sort===s?'check':'compass',label,sub,s)).join('')+btn('reset','Reset filters','ghost')+btn('close','Done','primary'),'filter');break;
   case 'unseen':unseen=!!Number(a);$$('#modal .chips button').forEach(b=>b.classList.toggle('active',el===b));list();break;
   case 'sort':sort=a;closeModal();list();break;
@@ -672,10 +697,11 @@ document.addEventListener('click',e=>{
   case 'about':about();break;
   case 'update':Phone.options();break;
   case 'credits':credits();break;
-  case 'privacy':sheet('Privacy','<p>Location is checked while you use the app. Coordinates are rounded to three decimal places before area searches with iNaturalist and NBN Atlas. Android’s geocoder may receive the rounded location to name the area. A postcode you choose to enter goes to Postcodes.io.</p><p>The latest area, cached results, details, media and your sightings stay in app storage. The checklist is private unless you export it. Clearing app data or uninstalling removes it.</p><p>iNaturalist hosts and Amazon S3 deliver photos and audio. GitHub receives app update checks and downloads. Network services receive normal connection information, including your IP address. You can turn off update checks in App updates.</p><p>Source links open in your browser. No account, ads or analytics.</p>','privacy');break;
+  case 'privacy':sheet('Privacy','<p>Location is checked while you use the app. Coordinates are rounded to three decimal places before area searches with iNaturalist and NBN Atlas. Android’s geocoder may receive the rounded location to name the area. A postcode you choose to enter goes to Postcodes.io.</p><p>The latest area, cached results, details, media and your sightings stay in app storage. The checklist is private unless you export it. Clearing app data or uninstalling removes it.</p><p>Amazon S3 delivers photos. Edited animal recordings are included in the app. GitHub receives app update checks and downloads. Network services receive normal connection information, including your IP address. You can turn off update checks in App updates.</p><p>Source links open in your browser. No account, ads or analytics.</p>','privacy');break;
  }
 });
 async function boot(){
+ if(startPending)return spiderChoice(true);
  if(!area)return welcome();
  if(area.gps){
   const cache=await saved('last');

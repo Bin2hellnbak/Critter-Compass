@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.location.*;
 import android.net.Uri;
@@ -22,7 +23,32 @@ import org.json.JSONObject;
 /** Only packaged scripts can run in this WebView. No remote document or frame is allowed. */
 public final class Main extends Activity implements LocationListener {
     private static final String HOME = "https://guide.invalid/";
-    private static final String UA = "CritterCompass/1.0 (https://github.com/Bin2hellnbak/Critter-Compass)";
+    private static final String UA = "CritterCompass/1.1 (https://github.com/Bin2hellnbak/Critter-Compass)";
+    private android.widget.FrameLayout frame;
+    private String preferredTheme;
+    private boolean systemNight(){
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+    }
+    private boolean dark(){
+        return "dark".equals(preferredTheme) || ("system".equals(preferredTheme) && systemNight());
+    }
+    int dialogTheme(){
+        return dark()?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert;
+    }
+    private void recolour(){
+        if(web==null)return;
+        int bg=dark()?Color.rgb(17,28,25):Color.rgb(250,249,244);
+        frame.setBackgroundColor(bg);
+        web.setBackgroundColor(bg);
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        getWindow().getDecorView().setSystemUiVisibility(dark()?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    }
+    @Override public void onConfigurationChanged(Configuration next){
+        super.onConfigurationChanged(next);
+        recolour();
+        js("window.appearance && appearance()");
+    }
     private WebView web;
     private LocationManager locations;
     private Updates updates;
@@ -48,10 +74,10 @@ public final class Main extends Activity implements LocationListener {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         if (Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(false);
-        s.setUserAgentString(s.getUserAgentString()+" CritterCompass/1.0");
+        s.setUserAgentString(s.getUserAgentString()+" CritterCompass/1.1");
         web.setWebViewClient(new Client());
         web.addJavascriptInterface(new Phone(), "Phone");
-        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame = new android.widget.FrameLayout(this);
         frame.addView(web);
         frame.setBackgroundColor(Color.rgb(250,249,244));
         if (Build.VERSION.SDK_INT >= 30) {
@@ -63,10 +89,8 @@ public final class Main extends Activity implements LocationListener {
                 return WindowInsets.CONSUMED;
             });
         }
-        getWindow().setStatusBarColor(Color.rgb(250,249,244));
-        getWindow().setNavigationBarColor(Color.rgb(250,249,244));
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
-            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        preferredTheme=getSharedPreferences("display",0).getString("theme","system");
+        recolour();
         setContentView(frame);
         web.loadUrl(HOME+"index.html");
     }
@@ -119,14 +143,15 @@ public final class Main extends Activity implements LocationListener {
             if(!"GET".equals(req.getMethod()) || !"https".equals(u.getScheme())) return error(403);
             String path=u.getEncodedPath();
             if(!"guide.invalid".equals(u.getAuthority())){
-                if(!req.isForMainFrame() && ("inaturalist-open-data.s3.amazonaws.com".equals(u.getAuthority()) ||
-                     "static.inaturalist.org".equals(u.getAuthority())) && path.matches("/(photos|sounds)/[0-9a-zA-Z./_-]+")) return null;
+                if(!req.isForMainFrame() && "inaturalist-open-data.s3.amazonaws.com".equals(u.getAuthority())
+                   && path.matches("/photos/[0-9a-zA-Z./_-]+")) return null;
                 return error(403);
             }
             try {
                 String route=endpoint(path);
                 if(route!=null && !req.isForMainFrame()) return api(route,u.getEncodedQuery());
-                if(!path.matches("/(index.html|app.js|model.js|guide.js|sounds.js|style.css|robin.jpg)"))return error(404);
+                if(path.equals("/calls.bin"))return new WebResourceResponse("application/octet-stream",null,getAssets().open("calls.bin"));
+                if(!path.matches("/(index.html|app.js|model.js|guide.js|sounds.js|style.css|robin.jpg|magpie.jpg)"))return error(404);
                 String type=path.endsWith(".html")?"text/html":path.endsWith(".js")?"application/javascript":
                     path.endsWith(".css")?"text/css":"image/jpeg";
                 return new WebResourceResponse(type,type.startsWith("image")?null:"UTF-8",getAssets().open(path.substring(1)));
@@ -146,6 +171,16 @@ public final class Main extends Activity implements LocationListener {
     private void js(String script){if(web!=null)web.evaluateJavascript(script,null);}
 
     public final class Phone {
+        @JavascriptInterface public boolean night(){return systemNight();}
+        @JavascriptInterface public void appearance(String value){
+            if(!"system".equals(value)&&!"dark".equals(value)&&!"light".equals(value))return;
+            ui.post(()->{
+                if(web==null)return;
+                preferredTheme=value;
+                getSharedPreferences("display",0).edit().putString("theme",value).apply();
+                recolour();
+            });
+        }
         @JavascriptInterface public void open(String url) { ui.post(()->external(url)); }
         @JavascriptInterface public void options() { ui.post(()->{if(visible)updates.options();}); }
         @JavascriptInterface public void tick() { ui.post(()->{if(visible)web.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);}); }

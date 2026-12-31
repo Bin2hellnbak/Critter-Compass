@@ -1,7 +1,7 @@
 {
-  "code": 1,
-  "tag": "v1.0",
-  "notes": "Find wildlife near your phone or a UK postcode. Explore seasonal records, filter by local rarity, zoom in on reference photos and tap the speaker to hear field recordings. Keep a private checklist and export your sightings as CSV. This first release checks for signed updates when opened.",
-  "sha": "8f17493cea752bd18ad9201399bf34096ff6d65710a1a48a805c4bd2709ce4ad",
-  "size": 279428
+  "code": 2,
+  "tag": "v1.1",
+  "notes": "Hear 171 hand-picked wildlife recordings offline, including five bumblebee species. Filter Nearby by recordings. The magpie now has a checked reference photo. Choose whether to hide spider photos on first open, with names and checkmarks kept. Switch between System, Light and Dark in Settings. System is the default.",
+  "sha": "acb4d4571357b52c2cbad180d5f67ca7348530719d488096a7b586949291065e",
+  "size": 3814401
 }

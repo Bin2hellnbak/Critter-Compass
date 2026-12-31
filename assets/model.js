@@ -44,23 +44,28 @@ const Model = (function () {
   const histogram=(a,date,id)=>'/inat/v1/observations/histogram?'+qs({...bounds(a,date,id),interval:'month_of_year'});
   const details=ids=>'/inat/v2/taxa/'+ids.join(',')+'?'+qs({preferred_place_id:6857,locale:'en-GB',fields:detailFields});
   const exact=name=>'/inat/v1/taxa?'+qs({q:name,rank:'species',is_active:true,locale:'en-GB',preferred_place_id:6857,per_page:8});
-  const recordings=(id,local)=>'/inat/v2/observations?'+qs({taxon_id:id,quality_grade:'research',captive:false,sounds:true,
-    sound_license:'cc0,cc-by,cc-by-sa,cc-by-nc,cc-by-nc-sa',order_by:'votes',per_page:8,...(local?{place_id:6857}:{}),
-    fields:'(id:!t,taxon:(id:!t,ancestor_ids:!t),sounds:(id:!t,file_url:!t,license_code:!t,attribution:!t,hidden:!t))'});
-  function clips(payload,id){
-    const out=[];
-    for(const row of payload.results){
-      if(row.taxon?.id!==id && !row.taxon?.ancestor_ids?.includes(id))continue;
-      for(const sound of row.sounds||[]){
-        if(!sound.hidden && /^(cc0|cc-by(-nc)?(-sa)?)$/.test(sound.license_code) &&
-            /^https:\/\/static\.inaturalist\.org\/sounds\/\d+\.(m4a|mp3|wav|ogg|aac|flac)(\?\d+)?$/i.test(sound.file_url))
-          out.push({url:sound.file_url,credit:sound.attribution,source:'https://www.inaturalist.org/observations/'+row.id});
-      }
+  const magpie={url:'https://inaturalist-open-data.s3.amazonaws.com/photos/119728298/medium.jpg',id:119728298,w:1024,h:1008,credit:'© Agustín Povedano · CC BY-NC-SA'};
+  const magpieIds=[119728298,38789257,29484098,103446096,120085445];
+  function visiblePhotos(v,meta,hide){
+    if(blocked(v,meta,hide))return [];
+    const list=[v.photo,...(meta?.photos||[])].filter(p=>p&&p.id!==270119612);
+    if(v.key==='Pica pica'||v.id===891696){
+      const byId=new Map(list.map(p=>[p.id,p]));byId.set(magpie.id,magpie);
+      return magpieIds.map(k=>byId.get(k)).filter(Boolean);
     }
-    return out;
+    return [...new Map(list.map(p=>[p.id,p])).values()];
+  }
+  function blocked(v,meta,hide){
+    if(!hide)return false;
+    const tax=meta?.tax||{};
+    if(tax.order==='Araneae'||v.type==='Arachnida'||tax.class==='Arachnida')return true;
+    if(/\bspiders?\b/i.test(v.title||'')&&!['Mammals','Birds','Insects'].includes(v.group))return true;
+    if(['Mammals','Birds','Insects'].includes(v.group))return false;
+    // When an NBN-only name has no class yet, avoid loading a picture until classified.
+    return !tax.class && !['Aves','Insecta','Mammalia','Mollusca','Reptilia','Amphibia','Actinopterygii','Chondrichthyes'].includes(v.type);
   }
   function photo(p){
-    if(!p || !/^cc(0|-by(-nc)?(-sa|-nd)?)$/.test(p.license_code) ||
+    if(!p || p.id===270119612 || !/^cc(0|-by(-nc)?(-sa|-nd)?)$/.test(p.license_code) ||
       !/^https:\/\/inaturalist-open-data\.s3\.amazonaws\.com\/photos\/\d+\/medium\.(jpeg|jpg|png|webp)$/i.test(p.medium_url))return null;
     return {url:p.medium_url,credit:p.attribution,id:p.id,w:p.original_dimensions?.width||0,h:p.original_dimensions?.height||0};
   }
@@ -162,7 +167,7 @@ const Model = (function () {
     }
     return items.sort((a,b)=>b.score-a.score || a.title.localeCompare(b.title));
   }
-  return {groups,area,iso,uk,key,inat,nbn,bounds,details,exact,recordings,clips,histogram,
+  return {groups,area,iso,uk,key,inat,nbn,bounds,details,exact,visiblePhotos,blocked,histogram,
     dataset,addInat,addNbn,rank,metrics,rate,photo,gallery,size,pictureQuery,pictures};
 })();
 if(typeof module!=='undefined')module.exports=Model;
